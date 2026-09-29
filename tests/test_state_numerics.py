@@ -61,7 +61,7 @@ def field(state: str, name: str) -> float:
 def recent(state: str) -> list[str]:
     """The recent_bps values — that line only, not whatever follows it."""
     line = next(ln for ln in state.splitlines() if ln.startswith("recent_bps"))
-    return line.split("=", 1)[1].split()
+    return line.split("]=", 1)[1].split()
 
 
 def closed(bars: pd.DataFrame) -> pd.DataFrame:
@@ -495,7 +495,7 @@ GAP_BAR = 78
 
 
 def _gaps(state: str) -> str:
-    match = re.search(r"\bwindow_gaps=(\S+)", state)
+    match = re.search(r"\bwindow_gaps\[ret_from_newest:min\]=(\S+)", state)
     assert match, f"window_gaps not found in:\n{state}"
     return match.group(1)
 
@@ -559,3 +559,58 @@ def test_the_state_does_not_depend_on_how_much_history_the_caller_passed(
     trimmed = compact_state(bars.iloc[BAR - 30 :], now, Position(), symbol="AAPL")
     assert full == trimmed
     assert "bars=" not in full
+
+
+# --------------------------------------------------------------------------- #
+# Sprint 004, review round 1 (NO-GO on 3d710ab).
+# --------------------------------------------------------------------------- #
+
+
+def test_the_gap_fields_carry_their_own_legend(bars: pd.DataFrame) -> None:
+    """Nothing told the model what `-3:1050m` or a bare `|` meant."""
+    state = _at(bars, GAP_BAR + 3)
+    assert "window_gaps[ret_from_newest:min]=-3:1050m" in state
+    assert "recent_bps[oldest->newest,|marks_gap]=" in state
+
+
+def _holed(drop: list[int], n: int = 40) -> pd.DataFrame:
+    """Contiguous summer-session bars 13:30Z.., with the given rows removed."""
+    idx = pd.date_range("2026-07-15T13:30:00Z", periods=n, freq="5min")
+    close = [100.0 + 0.1 * ((i * 7) % 11) for i in range(n)]
+    frame = pd.DataFrame(
+        {
+            "timestamp": idx,
+            "open": close,
+            "high": [c + 0.3 for c in close],
+            "low": [c - 0.3 for c in close],
+            "close": close,
+            "volume": [1000.0 + 37 * ((i * 5) % 13) for i in range(n)],
+            "wap": close,
+            "trade_count": [10] * n,
+        }
+    )
+    return frame.drop(index=drop).reset_index(drop=True)
+
+
+def test_two_gaps_including_a_single_missing_bar_are_both_reported() -> None:
+    """Every earlier gap test used the fixture's one 1050-minute gap, so four
+    mutants survived: gaps under 10 minutes missed, only the first reported,
+    only the first marked, and the list rendered newest-first.
+
+    Rows 20 and 27-28 removed; decision at original row 35. By hand, the
+    21-bar window is original rows 11-19, 21-26, 29-34. The return 21/19 skips
+    one bar (5 minutes missing) and is 12 back from the newest; the return
+    29/26 skips two (10 minutes) and is 6 back.
+    """
+    bars = _holed(drop=[20, 27, 28])
+    now = bars["timestamp"].iloc[32]  # original row 35, after three rows dropped
+    assert now.strftime("%H:%M") == "16:25"
+    state = compact_state(bars, now, Position(), symbol="AAPL")
+    assert _gaps(state) == "-12:5m,-6:10m"  # oldest first, both present
+
+    values = recent(state)
+    assert values.count("|") == 2
+    first, second = (i for i, v in enumerate(values) if v == "|")
+    assert first == 0  # the gap sits under the oldest listed return (-12)
+    assert second - first - 1 == 6  # returns -12..-7, then the second gap at -6
+    assert len(values) - second - 1 == 6  # returns -6..-1

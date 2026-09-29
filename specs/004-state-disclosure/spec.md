@@ -24,6 +24,17 @@ that builds it.
       if any field widens or a line is added
 - [x] The backtest sprint's plan carries the price-basis requirement: refuse a non-`adjusted`
       snapshot and record the basis in the run output
+Review round 1 (adversary NO-GO on 3d710ab):
+- [x] `WORST_CASE` is the widest state its bounds allow: bounds stated as rendered widths, every
+      field bounded, `MAX_WINDOW_GAPS = 3` gaps all inside `recent_bps`; checked by drawing 3,000
+      states across the bounds
+- [x] The spec and `compact_state` docstring no longer overclaim the budget
+- [x] `StateFeatures` validates every value it carries, so `render_state` cannot print a bad one
+- [x] Multi-gap paths are tested: a single missing bar, two gaps, oldest-first order, both marked
+- [x] `CHARS_PER_TOKEN` re-measured live on the new layout
+- [x] `window_gaps` and `recent_bps` carry legends the model can read
+- [x] `README.md` describes what exists today, and only that
+
 - [ ] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
       `tests/`
 
@@ -89,3 +100,26 @@ budget test; adversary GO.
   the budget test can now fail.
 - 2026-09-29: `price_basis` enforcement is written into the plan's backtest sprint (spec 006):
   refuse a non-`adjusted` snapshot and record the basis in every run's output.
+- 2026-09-29: **Correction to the entry above on `WORST_CASE`.** "States a bound for every field"
+  was false, and so was "the widest state". The review built wider states inside the stated
+  bounds. With two gaps both inside `recent_bps` the state was 262 tokens against a budget of 261.
+  With values just under a bound that round up (`-9.999996` renders `-1000.000%`) it was 270.
+  `symbol`, `entry_price` and `unrealised_bps` had no bound at all. Bounds are now stated as
+  rendered widths, and the claim is tested by drawing states rather than asserted.
+- 2026-09-29: Two gaps was not the lake's maximum either: TRMD has 11 windows with three.
+  `MAX_WINDOW_GAPS = 3`, and all three sit inside `recent_bps` in `WORST_CASE`, so each also
+  renders a `|`.
+- 2026-09-29: Re-measured live, with the same questions, the same 430-token overhead and
+  `jev-1.13.0`. A real gap state is 323 chars for 188 tokens (1.72 chars/token). `WORST_CASE` is
+  438 chars for 276 tokens (1.59), the densest text measured so far. `CHARS_PER_TOKEN = 1.5`
+  still errs high, by 6% on the worst case, so it stands. `TOKEN_BUDGET = 292` is its estimate.
+- 2026-09-29: `render_state` was public and checked nothing, so a hand-built record rendered
+  `atr14=inf%`. `StateFeatures.__post_init__` now owns every rendered-value check. That made
+  `compact_state`'s own `unrealised` guard a second copy of the same decision, which mutation
+  exposed when removing it changed nothing. The copy is gone; one place decides.
+- 2026-09-29: Legends were added because nothing told the model what `-3:1050m` or a bare `|`
+  meant: `window_gaps[ret_from_newest:min]=` and `recent_bps[oldest->newest,|marks_gap]=`. The
+  labels contain no `=`, so a parser splitting on `]=` stays unambiguous.
+- 2026-09-29: Mutation result: **64 mutations, 0 unexpected**. That includes the four the review
+  found surviving: a single missing bar, only the first gap reported, only the first marked, and
+  newest-first order.

@@ -108,6 +108,60 @@ def test_the_budget_is_exactly_the_worst_case_render() -> None:
     assert estimate_tokens(render_state(WORST_CASE)) == TOKEN_BUDGET
 
 
+def test_no_state_within_the_stated_bounds_renders_wider_than_the_budget() -> None:
+    """The claim `WORST_CASE` makes, tested rather than asserted.
+
+    Its first version was not the worst case: two gaps could both sit inside
+    `recent_bps` (262 tokens against 261), and values under a bound rounded up
+    to a wider string (-9.999996 renders as -1000.000%; 270 tokens). This draws
+    states across the bounds `WORST_CASE` documents, with the review's
+    counterexamples at the rounding edges included explicitly.
+    """
+    import random
+
+    from jevcase.state import (
+        LOOKBACK,
+        MAX_WINDOW_GAPS,
+        WORST_CASE,
+        Side,
+        StateFeatures,
+        render_state,
+    )
+
+    rng = random.Random(4)
+
+    def edge(limit: float) -> float:
+        """Uniform in (-limit, limit), or right at the edge a quarter of the time."""
+        if rng.random() < 0.25:
+            return rng.choice([-1, 1]) * limit * (1 - 1e-9)
+        return rng.uniform(-limit, limit)
+
+    for _ in range(3000):
+        n_gaps = rng.randint(0, MAX_WINDOW_GAPS)
+        idx = sorted(rng.sample(range(-20, 0), n_gaps))
+        side = rng.choice([Side.FLAT, Side.LONG, Side.SHORT])
+        f = StateFeatures(
+            symbol="ABCDEF"[: rng.randint(1, 6)],
+            last_closed=WORST_CASE.last_closed,
+            ret1=edge(9.999994),
+            ret3=edge(9.999994),
+            ret12=edge(9.999994),
+            atr_pct=abs(edge(0.999994)),
+            rvol=abs(edge(0.99999)),
+            vwap_dev=edge(9.999994),
+            volz=edge(99.994),
+            range_pos=rng.random(),
+            session_min=rng.randint(-570, 869),
+            stale_min=rng.randint(0, 999_999),
+            window_gaps=tuple((i, 5 * rng.randint(1, 19_999)) for i in idx),
+            recent=tuple(edge(0.99994) for _ in range(LOOKBACK)),
+            side=side,
+            entry_price=None if side is Side.FLAT else rng.uniform(0.01, 99999.99),
+            unrealised_bps=None if side is Side.FLAT else edge(99999.4),
+        )
+        assert estimate_tokens(render_state(f)) <= TOKEN_BUDGET, render_state(f)
+
+
 def test_the_state_stays_within_the_token_budget(
     bars_frame: Callable[..., pd.DataFrame],
 ) -> None:
@@ -199,10 +253,13 @@ def test_the_token_estimate_matches_what_the_api_actually_charged() -> None:
 
     Re-measure with `make live` if the model or the state layout changes.
     """
-    measured_chars, measured_tokens = 262, 163
-    assert estimate_tokens("x" * measured_chars) >= measured_tokens
-    # ...but not so conservative it is useless.
-    assert estimate_tokens("x" * measured_chars) <= measured_tokens * 1.25
+    # (chars, tokens charged), all live on jev-1.13.0 with the same questions:
+    # the sprint-002 layout, then a real gap state and WORST_CASE on the
+    # sprint-004 layout. The last is the densest text measured, at 1.59.
+    for measured_chars, measured_tokens in [(262, 163), (323, 188), (438, 276)]:
+        assert estimate_tokens("x" * measured_chars) >= measured_tokens
+        # ...but not so conservative it is useless.
+        assert estimate_tokens("x" * measured_chars) <= measured_tokens * 1.25
 
 
 # --------------------------------------------------------------------------- #
