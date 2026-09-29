@@ -1,6 +1,6 @@
 # Sprint 003 — Review fixes and house-rule adoption
 
-Status: active   Updated: 2026-09-29
+Status: done     Updated: 2026-09-29
 
 ## Outcome
 
@@ -42,7 +42,7 @@ Adoption:
 - [x] Specs 000–002 migrated to the template with honest criteria
 
 Ship:
-- [ ] Adversary returns GO on the final diff, run after the last edit to `src/` or `scripts/`
+- [x] Adversary returns GO on the final diff, run after the last edit to `src/` or `scripts/`
 
 ## Scope / non-goals
 
@@ -122,6 +122,28 @@ mutants to die.
 - 2026-09-29: `tests/*` added to `[review]` paths: here the tests are the guards, and a push
   deleting the look-ahead tests needed no review. `jev-case = "jevcase.cli:app"` removed from
   `pyproject.toml` — it named a module that does not exist; the CLI arrives in the report sprint.
+- 2026-09-29: Round 4: **GO**. No defect puts a wrong number or future data into the state. The
+  reviewer confirmed that bad data before the window cannot leak in: zero, negative, NaN and inf
+  values planted 22 to 200 bars back left the state byte-identical. `stale_min` counts real UTC
+  minutes, so DST is handled: a Friday close to a Monday open across the 2026-03-08 change gives
+  3870. It cannot go negative, because both stamps are on the grid.
+- 2026-09-29: A correction to the entry on duplicates above. They are refused anywhere in the
+  frame, **including bars after `now`**. A duplicate among future bars halts a decision whose
+  closed bars are clean. That is the one exception to "a defect far back must not halt later
+  decisions". It fails loudly from the first decision, so it can never produce a wrong value.
+  Either scope is safe, and the whole-frame scope is not pinned by a test.
+- 2026-09-29: Sprint closed.
+
+## Follow-ups from round 4 (hardening, not blocking)
+
+- `now` itself is never range-checked, only the last bar is. A Saturday `now` renders
+  `session_min=30/390` next to `stale_min=1080`. The staleness is disclosed, and a backtest that
+  takes `now` from bar stamps cannot reach it. Cheap option: refuse a `now` outside 04:00–20:00
+  New York (20:00 inclusive).
+- The `EXTENDED_*` docstring still says an out-of-hours bar "would hand the model a nonsense
+  clock". The clock no longer reads the bar, so that reason is out of date.
+- A gap *inside* the window (a halt, missing bars) is not disclosed: `ret1`/`ret3` span it
+  labelled as 5-minute returns. This extends the overnight-gap question below.
 
 ## Open design questions (for Leif, before 004)
 
