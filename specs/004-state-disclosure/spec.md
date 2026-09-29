@@ -1,0 +1,91 @@
+# Sprint 004 — State Disclosure
+
+Status: active   Updated: 2026-09-29
+
+## Outcome
+
+The state tells the model everything that bears on reading it: where the bar series has gaps and
+which returns span them, volatility at a precision the model can use, and a token budget that
+fails when the layout grows. The backtest's price-basis requirement is recorded for the sprint
+that builds it.
+
+## Acceptance criteria
+
+- [x] Every gap inside the validated window is listed in a `window_gaps` field, with the return it
+      sits under and its length in minutes; `window_gaps=none` when the window is contiguous
+- [x] `recent_bps` marks the position of a gap with `|`, so an overnight return is never read as a
+      5-minute one
+- [x] Gap minutes use the same definition as `stale_min`: time from one bar's close to the next
+      bar's start
+- [x] `rvol20` renders in basis points to one decimal (`rvol20=9.1bps`)
+- [x] The header no longer carries `bars=`, which reported the caller's frame length, not a market
+      fact, and grew without bound
+- [x] `TOKEN_BUDGET` is set from a measured worst case, and a test rendering that worst case fails
+      if any field widens or a line is added
+- [x] The backtest sprint's plan carries the price-basis requirement: refuse a non-`adjusted`
+      snapshot and record the basis in the run output
+- [ ] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
+      `tests/`
+
+## Scope / non-goals
+
+- In: the four design questions left open by 003, decided by Leif on 2026-09-29 as recommended.
+- Out: the Jev client (plan Sprint 3, now spec 005). `price_basis` enforcement itself — it belongs
+  where raw versus adjusted prices change a result, which is the backtest.
+- Out: the two remaining 003 hardening follow-ups (range-checking `now`, the stale `EXTENDED_*`
+  docstring). Not part of this decision; still listed in spec 003.
+
+## Approach
+
+`src/jevcase/state.py` only. Gaps are found over the validated `MIN_BARS` window, the same bars
+every feature reads, so the disclosure covers exactly what the model's numbers are built from.
+Test-first, then re-run the mutation harness with mutants for each new field.
+
+## Verification
+
+`make check`; mutation harness (baseline green, canary killed, 0 unexpected); the worst-case
+budget test; adversary GO.
+
+## Decisions & learnings (living log)
+
+<!-- Append a dated entry whenever reality contradicts the plan or a decision is made.
+     A behavior change isn't done until it's reflected here. -->
+
+- 2026-09-29: Sprint created.
+- 2026-09-29: Leif chose the recommendations for all four open questions from 003: mark gaps
+  rather than restrict windows to the session; `rvol20` in bps; `price_basis` enforced by the
+  backtest, not rendered into the state; budget from a measured worst case.
+- 2026-09-29: Session-only windows were rejected on measurement. They would leave the model with
+  no state for the first 21 bars (105 minutes) of every session, which is the open. That is the
+  most active stretch of the day.
+- 2026-09-29: Measured over all 212,013 AAPL decisions: **25.7% have a gap inside their 21-bar
+  window**. The gap is not only at the opening bar. The first 20 bars of every day fold the
+  overnight move into `ret12`, `rvol20`, VWAP and the volume z-score. All 2,728 AAPL gaps are
+  overnight or weekend; none is under 6 h, so there are no intraday halts.
+- 2026-09-29: Measured over 4,000 random AAPL decisions with a long position: the rendered state
+  is 297–314 chars (≤ 210 estimated tokens) against `TOKEN_BUDGET = 600`, so the budget test had
+  2.9x headroom and could not fail.
+- 2026-09-29: `bars=` in the header is `len(closed)`, the number of rows the caller passed in. It
+  is not a property of the market. The same window renders `bars=60` or `bars=184233` depending
+  on how the frame was sliced, and its width grows without bound, so no worst-case budget exists
+  while it is rendered. Removed.
+- 2026-09-29: Gaps are reported as `window_gaps=<return index>:<minutes>m`, with a `|` in
+  `recent_bps` before the return that spans one. On the fixture's overnight gap, one bar after
+  the open reads `window_gaps=-1:1050m`, matching `stale_min=1050` at the open itself: one
+  definition, two places. The edges are pinned. Twenty bars after the open reads `-20:1050m`,
+  which is the last decision whose rolling vol still spans the gap. Twenty-one after reads
+  `none`.
+- 2026-09-29: Disclosure exposes what the gap does to the numbers. The same state reports
+  `rvol20=15.7bps`, inflated by the +35 bps overnight move in its window; the model can now see
+  why.
+- 2026-09-29: Rendering was split from computing (`StateFeatures` → `render_state`) so the
+  budget's worst case could be rendered from chosen values. Constructing bars that hit every
+  field's widest value at once is not practical. `WORST_CASE` states a bound for every field.
+  It renders to 391 chars, **261 tokens**, which is now `TOKEN_BUDGET` (was 600). The test
+  asserts equality, so a layout change in either direction must move the constant. Real AAPL
+  states after this sprint: 206–222 tokens over 4,000 decisions, none over.
+- 2026-09-29: Mutation result: **51 mutations, 0 unexpected**. Every new field has a mutant.
+  "A field widened" and "a line added" are killed only by the budget equality, which confirms
+  the budget test can now fail.
+- 2026-09-29: `price_basis` enforcement is written into the plan's backtest sprint (spec 006):
+  refuse a non-`adjusted` snapshot and record the basis in every run's output.

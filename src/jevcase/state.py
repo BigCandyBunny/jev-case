@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import enum
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
@@ -80,8 +81,14 @@ This is a fixed cost per call and is larger than the state itself, so the way to
 cut the bill is fewer calls or terser question criteria — not a shorter state.
 """
 
-TOKEN_BUDGET = 600
-"""Ceiling for the state alone, excluding QUESTION_OVERHEAD_TOKENS."""
+TOKEN_BUDGET = 261
+"""Ceiling for the state alone, excluding QUESTION_OVERHEAD_TOKENS.
+
+Exactly `estimate_tokens(render_state(WORST_CASE))`, and a test holds the
+equality. It was 600 until sprint 004, against real states of at most ~210
+tokens, so the test that "enforced" it could not fail. Change the layout and
+this constant must change with it, deliberately.
+"""
 
 EXCHANGE_TZ = ZoneInfo("America/New_York")
 """The session clock is local to the exchange, not to UTC.
@@ -174,15 +181,24 @@ def _last(values: object) -> float:
     return float(np.asarray(values)[-1])
 
 
-def _render_recent(returns: pd.Series) -> str:
+def _render_recent(returns: Iterable[float], gaps: Iterable[int] = ()) -> str:
     """Per-bar returns in basis points, oldest first, every value checked.
 
     `f"{nan:+.0f}"` is the string `+nan`, so this line needs the same guard as
     every other feature; it originally had none.
+
+    `gaps` holds return indices counted back from the newest (-1 is the newest
+    return). A `|` is placed before each return that spans a gap, so an overnight
+    move is never read as one more 5-minute return.
     """
-    return " ".join(
-        f"{_finite('recent_bps', float(r)) * 1e4:+.0f}" for r in returns.astype(float)
-    )
+    values = [_finite("recent_bps", float(r)) for r in returns]
+    marked = set(gaps)
+    out: list[str] = []
+    for j, r in enumerate(values):
+        if j - len(values) in marked:
+            out.append("|")
+        out.append(f"{r * 1e4:+.0f}")
+    return " ".join(out)
 
 
 def _true_range(bars: pd.DataFrame) -> pd.Series:
@@ -376,24 +392,129 @@ def compact_state(
     # byte-identical state — stale data presented as current.
     stale = int((now - (stamp + pd.Timedelta(BAR_FREQ))) / pd.Timedelta(minutes=1))
 
-    recent = _render_recent(returns.iloc[-LOOKBACK:])
+    # Every gap inside the validated window, as (return index from newest,
+    # minutes). The window's 21 bars carry 20 returns — exactly the returns
+    # rvol20 is built from — so the disclosure covers what the numbers cover.
+    # Minutes use stale_min's definition: one bar's close to the next's start.
+    five = np.timedelta64(5, "m")
+    deltas = np.diff(closed["timestamp"].iloc[-MIN_BARS:].to_numpy())
+    gaps = tuple(
+        (k - len(deltas), int((d - five) / np.timedelta64(1, "m")))
+        for k, d in enumerate(deltas)
+        if d > five
+    )
 
+    unrealised = (
+        None
+        if position.side is Side.FLAT
+        else _finite("unrealised", position.unrealised_bps(last))
+    )
+
+    return render_state(
+        StateFeatures(
+            symbol=symbol,
+            last_closed=stamp,
+            ret1=ret1,
+            ret3=ret3,
+            ret12=ret12,
+            atr_pct=atr_pct,
+            rvol=rvol,
+            vwap_dev=vwap_dev,
+            volz=volz,
+            range_pos=range_pos,
+            session_min=minutes,
+            stale_min=stale,
+            window_gaps=gaps,
+            recent=tuple(float(r) for r in returns.iloc[-LOOKBACK:]),
+            side=position.side,
+            entry_price=position.entry_price,
+            unrealised_bps=unrealised,
+        )
+    )
+
+
+@dataclass(frozen=True)
+class StateFeatures:
+    """Everything the state renders, already computed and guarded.
+
+    Split from `compact_state` so the layout can be rendered from chosen values —
+    which is how `WORST_CASE` pins `TOKEN_BUDGET` without constructing bars that
+    happen to hit every field's widest value at once.
+    """
+
+    symbol: str
+    last_closed: pd.Timestamp
+    ret1: float
+    ret3: float
+    ret12: float
+    atr_pct: float
+    rvol: float
+    vwap_dev: float
+    volz: float
+    range_pos: float
+    session_min: int
+    stale_min: int
+    window_gaps: tuple[tuple[int, int], ...]
+    recent: tuple[float, ...]
+    side: Side
+    entry_price: float | None
+    unrealised_bps: float | None
+
+
+def render_state(f: StateFeatures) -> str:
+    """The fixed layout. Byte-stable: the response cache keys on this string."""
+    gaps = ",".join(f"{i}:{m}m" for i, m in f.window_gaps) or "none"
     lines = [
-        f"{symbol} 5min last_closed={stamp:%Y-%m-%dT%H:%M}Z bars={len(closed)}",
-        f"ret1={ret1:+.3%} ret3={ret3:+.3%} ret12={ret12:+.3%}",
-        f"atr14={atr_pct:.3%} rvol20={rvol:.4f} vwapdev20={vwap_dev:+.3%} "
-        f"volz20={volz:+.2f} rangepos={range_pos:.2f}",
-        f"session_min={minutes:d}/{SESSION_LENGTH_MINUTES} stale_min={stale:d}",
-        f"recent_bps[oldest->newest]= {recent}",
+        f"{f.symbol} 5min last_closed={f.last_closed:%Y-%m-%dT%H:%M}Z",
+        f"ret1={f.ret1:+.3%} ret3={f.ret3:+.3%} ret12={f.ret12:+.3%}",
+        f"atr14={f.atr_pct:.3%} rvol20={f.rvol * 1e4:.1f}bps "
+        f"vwapdev20={f.vwap_dev:+.3%} volz20={f.volz:+.2f} rangepos={f.range_pos:.2f}",
+        f"session_min={f.session_min:d}/{SESSION_LENGTH_MINUTES} "
+        f"stale_min={f.stale_min:d} window_gaps={gaps}",
+        "recent_bps[oldest->newest]= "
+        + _render_recent(f.recent, (i for i, _ in f.window_gaps)),
     ]
-
-    if position.side is Side.FLAT:
+    if f.side is Side.FLAT:
         lines.append("position=flat")
     else:
-        assert position.entry_price is not None  # guaranteed by Position
+        assert f.entry_price is not None and f.unrealised_bps is not None
         lines.append(
-            f"position={position.side.value} entry={position.entry_price:.2f} "
-            f"unrealised={_finite('unrealised', position.unrealised_bps(last)):+.0f}bps"
+            f"position={f.side.value} entry={f.entry_price:.2f} "
+            f"unrealised={f.unrealised_bps:+.0f}bps"
         )
-
     return "\n".join(lines)
+
+
+def _timestamp(value: str) -> pd.Timestamp:
+    """`pd.Timestamp`, refusing NaT — which pandas-stubs says it may return."""
+    ts = pd.Timestamp(value)
+    if not isinstance(ts, pd.Timestamp):
+        raise ValueError(f"{value!r} is not a timestamp")
+    return ts
+
+
+WORST_CASE = StateFeatures(
+    symbol="ABCDEF",
+    last_closed=_timestamp("2026-12-31T23:55:00Z"),
+    ret1=-9.99999,  # every return below 1000% in magnitude
+    ret3=-9.99999,
+    ret12=-9.99999,
+    atr_pct=0.99999,  # ATR below 100% of price
+    rvol=0.99999,  # per-bar vol below 10,000 bps
+    vwap_dev=-9.99999,
+    volz=-99.99,  # |z| below 100
+    range_pos=1.0,
+    session_min=-570,  # 00:00 New York is the widest session clock
+    stale_min=999999,  # under 694 days
+    window_gaps=((-12, 99999), (-20, 99999)),  # two gaps, each under 69 days
+    recent=(-0.9999,) * LOOKBACK,  # every recent return below 10,000 bps
+    side=Side.SHORT,
+    entry_price=99999.99,
+    unrealised_bps=-99999.0,
+)
+"""The widest state the stated bounds allow; `TOKEN_BUDGET` is its size.
+
+Real states are far narrower: 297-314 chars across 4,000 random AAPL decisions
+before sprint 004. A value past a bound renders wider rather than wrong, so the
+bounds cap the budget, not correctness.
+"""

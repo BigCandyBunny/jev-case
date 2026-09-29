@@ -95,6 +95,19 @@ def test_the_same_input_renders_byte_identical_output(
     assert compact_state(bars, now, FLAT) == compact_state(bars, now, FLAT)
 
 
+def test_the_budget_is_exactly_the_worst_case_render() -> None:
+    """Equality, not `<=`. At `<=` with 2.9x headroom the old test could not fail.
+
+    TOKEN_BUDGET is the estimated size of the widest state the stated bounds in
+    `WORST_CASE` allow. Widening any field or adding a line changes that size and
+    fails here, so a layout change must consciously move the constant — in
+    either direction, which keeps the budget tight.
+    """
+    from jevcase.state import WORST_CASE, render_state
+
+    assert estimate_tokens(render_state(WORST_CASE)) == TOKEN_BUDGET
+
+
 def test_the_state_stays_within_the_token_budget(
     bars_frame: Callable[..., pd.DataFrame],
 ) -> None:

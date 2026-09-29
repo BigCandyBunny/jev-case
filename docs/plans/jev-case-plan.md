@@ -1,7 +1,8 @@
 > **Approved 2026-09-29.** Copied from the planning session into the repo, where deliverables belong.
 > Sprint numbers below are the plan's original ones. The specs use NNN numbering and a review-fix
-> sprint was inserted, so: plan Sprint 0-2 = specs 000-002; **specs 003 = review fixes (unplanned)**;
-> plan Sprint 3-6 = specs 004-007. `/sprint status` is the source of truth for sprint state.
+> sprints were inserted, so: plan Sprint 0-2 = specs 000-002; **spec 003 = review fixes and
+> spec 004 = state disclosure (both unplanned)**; plan Sprint 3-6 = specs 005-008. `/sprint status`
+> is the source of truth for sprint state.
 
 # jev-case — a standalone Jev showcase on trade-flow 5-min bars
 
@@ -158,6 +159,12 @@ that hits the real API once. Nothing else proves the contract is still true.
 
 **Red tests first:** hand-built 20-bar sequences asserting exact P&L to the cent; costs
 actually deducted; a regression test that the loop never reads bar `i+1` when deciding at `i`.
+
+**Price basis (decided 2026-09-29, spec 004).** The backtest refuses a snapshot whose
+`price_basis` is not `adjusted`, and writes the basis into every run's output. This is where raw
+and dividend-adjusted prices change a result — P&L across an ex-dividend date — so the check
+lives here, not in the state. `load_bars` already carries the stamp on `df.attrs["price_basis"]`.
+Red test first: a `raw` snapshot is refused.
 
 ### Sprint 5 — Calibration + report (TDD + deliverable)
 
