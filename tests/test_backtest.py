@@ -8,6 +8,7 @@ price on each fill.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import httpx2
@@ -479,6 +480,23 @@ def test_an_abstain_with_a_position_past_its_horizon_still_exits() -> None:
 # --------------------------------------------------------------------------- #
 # The summary
 # --------------------------------------------------------------------------- #
+
+
+def test_the_trace_carries_latency_tokens_and_cache_status() -> None:
+    """The report measures latency and cost on fresh calls, so each row keeps
+    what its Decision measured. No decision: all three None."""
+    frame = session(*flat_prices(40))
+    fresh = replace(NOTHING, latency_ms=251.5, input_tokens=2450, cached=False)
+    hit = replace(NOTHING, cached=True)
+    rate = TypeSafeRateLimitError(429, {}, _headers())
+    model = Scripted({at(frame, 25): fresh, at(frame, 26): hit, at(frame, 27): rate})
+    result = run_backtest(
+        frame, model, symbol="S", start=at(frame, 25), end=at(frame, 28)
+    )
+    a, b, c = result.rows
+    assert (a.latency_ms, a.input_tokens, a.cached) == (251.5, 2450, False)
+    assert (b.latency_ms, b.input_tokens, b.cached) == (None, None, True)
+    assert (c.latency_ms, c.input_tokens, c.cached) == (None, None, None)
 
 
 def test_the_summary_counts_actions_models_and_fills() -> None:

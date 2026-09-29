@@ -10,17 +10,17 @@ typed questions in one parallel pass, and returns probabilities with each answer
 - `Noul`: the probability that a yes/no question is yes.
 
 This project asks one question and answers it with evidence: **on real market data, do Jev's
-probabilities mean anything?** The planned deliverable is a calibration report: a Brier score and
-reliability diagram for Jev's probability that the price will be higher 15 minutes on, against what
-the market actually did. A flattering
+probabilities mean anything?** The deliverable is a calibration report: a Brier score and
+reliability diagram for Jev's probabilities of a big move, and of a higher price, 15 minutes on,
+against what the market actually did, beside a heuristic baseline. A flattering
 equity curve can happen by accident. Accidental calibration cannot.
 
 ## Status
 
 | | |
 |---|---|
-| Built | Bar snapshots from the trade-flow lake; the state Jev reads; the Jev client, with typed questions, validation, a response cache and a heuristic stand-in; outcome functions and a signal check; the policy and the backtest |
-| Next | Calibration report (spec 008), and a full run (009) |
+| Built | Bar snapshots from the trade-flow lake; the state Jev reads; the Jev client, with typed questions, validation, a response cache and a heuristic stand-in; outcome functions and a signal check; the policy and the backtest; the calibration report |
+| Next | A full run (spec 009) |
 
 `specs/` is the source of truth for progress, and `docs/plans/jev-case-plan.md` is the approved
 plan.
@@ -171,6 +171,21 @@ any of them fetches a fresh answer, and a cached answer is re-validated every ti
   key or a malformed response, stops the run rather than becoming a quiet run of abstains.
 - **A snapshot that is not dividend-adjusted is refused.**
 
+## The report
+
+```bash
+uv run jev-case report --snapshot data/snapshot/AAPL_min5_20260801T0000Z_20260901T0000Z.parquet \
+    --symbol AAPL --start 2026-08-04 --end 2026-08-05
+```
+
+This runs Jev and the heuristic over the same bars and writes one HTML page to `docs/reports/`,
+then prints its path. The page opens offline. It leads with `big_move`: Brier score, skill against
+always stating the base rate, and a reliability diagram whose bins carry their counts and 95%
+Wilson intervals, Jev beside the heuristic. `up` follows, then both equity curves, then Jev's
+latency and cost, then a sample of the trace. Every excluded decision is counted by cause. Jev
+is not deterministic, so each page is one draw. Answers are cached in `data/cache/`, so a re-run
+is free and returns the same draw. `--limit N` caps a run at N bars, which bounds the bill.
+
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.13.
@@ -218,6 +233,10 @@ src/jevcase/questions.py the five typed questions, and the guide to reading the 
 src/jevcase/outcomes.py  what the market answered: up and big_move, as code
 src/jevcase/policy.py    a Decision and the current position in, one action out
 src/jevcase/backtest.py  replay a snapshot: decide, fill, mark, one trace row per bar
+src/jevcase/calibration.py Brier, skill, reliability bins and Wilson intervals
+src/jevcase/scoring.py   join each decision to its outcome, count every exclusion
+src/jevcase/report.py    the calibration report page, Jev beside the heuristic
+src/jevcase/cli.py       `jev-case report`
 src/jevcase/decide.py    the Jev client, validation, response cache and heuristic stand-in
 scripts/                 thin CLIs over the modules above
 tests/                   the guards: look-ahead, validation, numerics, mutation-tested

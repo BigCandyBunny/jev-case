@@ -91,6 +91,9 @@ class TraceRow:
     direction_confidence: float | None
     up: float | None
     big_move: float | None
+    latency_ms: float | None
+    input_tokens: int | None
+    cached: bool | None
     action: Action
     reason: str
     refusal: str | None
@@ -289,6 +292,9 @@ def run_backtest(
                 else decision.direction.confidence,
                 up=None if decision is None else decision.up,
                 big_move=None if decision is None else decision.big_move,
+                latency_ms=None if decision is None else decision.latency_ms,
+                input_tokens=None if decision is None else decision.input_tokens,
+                cached=None if decision is None else decision.cached,
                 action=action,
                 reason=reason,
                 refusal=refusal,
