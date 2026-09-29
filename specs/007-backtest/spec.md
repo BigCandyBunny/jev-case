@@ -1,6 +1,6 @@
 # Sprint 007 — Backtest
 
-Status: active   Updated: 2026-09-29
+Status: done   Updated: 2026-09-29
 
 ## Outcome
 
@@ -43,7 +43,7 @@ cent.
 - [x] One `@pytest.mark.live` test runs a short backtest against the real API through the cache
 - [x] The provenance table is filled in
 - [x] An unsorted or duplicate-stamped frame stops the run
-- [ ] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
+- [x] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
       `tests/`
 
 ## Scope / non-goals
@@ -170,3 +170,6 @@ adversary GO.
   20:55Z, and no entry on a `run_end` bar. The reviewer's 9 mutants joined the harness:
   filtered as before, 45 run, 44 killed, 1 designed survivor. The test helper `session` now
   starts at 09:30 New York rather than 13:30Z, which is the same instant in July.
+- 2026-09-29: Review round 3: GO on dd1e606. The reviewer's own 9 mutants all killed; 329
+  tests pass. The empty run (no bars selected) keeps returning `bars=0`, by decision.
+- 2026-09-29: Sprint closed.
