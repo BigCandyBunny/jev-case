@@ -136,6 +136,11 @@ range, minutes into the session, and current position/unrealised P&L.
   `regime` Choice{trend_up, trend_down, chop} · `direction` Choice{long, short, flat} ·
   `continuation` Noul("will the next 15 minutes extend the current move?", with explicit
   `NoulCriteria`) · `vol_stress` Score 1–5.
+  **Changed in spec 005 (2026-09-29):**
+  - `continuation` became `up`, the probability that the close 15 minutes after the decision is
+    strictly higher than the newest close. `ret3` is exactly zero in 5.9% of lake bars, and there
+    "the current move" has no direction.
+  - `decide()` takes `StateFeatures`, not a string.
 - `Decision` — frozen dataclass: typed values, full probability vectors, confidences,
   `latency_ms`, input-token count, and the raw payload.
 - `HeuristicModel` — deterministic momentum/vol baseline. Serves twice: the backtest's
@@ -166,6 +171,12 @@ and dividend-adjusted prices change a result — P&L across an ex-dividend date 
 lives here, not in the state. `load_bars` already carries the stamp on `df.attrs["price_basis"]`.
 Red test first: a `raw` snapshot is refused.
 
+**Concurrent cache writers (found 2026-09-29, spec 005 review).** If two processes ask the same
+state at once, both call the API, and `os.replace` keeps the last answer. The first process's run
+used sample 1, but a replay returns sample 2. If this sprint's backtest runs in more than one
+process, the cache must refuse to overwrite an existing entry (create it with `O_EXCL`) and return
+what is stored. A single-process backtest is unaffected.
+
 **Zero-volume windows (found 2026-09-29, spec 004 review).** When all 20 bars in the window have
 zero volume, VWAP is 0/0 and `compact_state` raises. The message is currently a generic
 `vwapdev is nan`. This happened in 1,455 of 2.19M real decisions, 885 of them on TRMD (e.g.
@@ -182,10 +193,29 @@ Red tests first:
 
 ### Sprint 5 — Calibration + report (TDD + deliverable)
 
-- `src/jevcase/calibration.py` — Brier score and reliability bins for the `continuation` Noul
+- `src/jevcase/calibration.py` — Brier score and reliability bins for the `up` Noul
   against the realized 15-minute outcome. **This is the scientific payload**: it answers
   whether the stated probabilities mean anything, which is the one claim an LLM returning JSON
   cannot make.
+  - **Outcome, fixed in spec 005:** compare the close of the bar stamped `now + 10min`, which
+    closes at `now + 15min`, with the newest close in the state. Strictly higher is 1; equal or
+    lower is 0. The outcome is **undefined when that bar does not exist**, because the market
+    closed within 15 minutes or a bar is missing. Such decisions are excluded, and the report
+    states how many.
+  - **One draw.** Jev is not deterministic, so the report must present its result as one draw
+    from the cache.
+  - **Assert one model version per run** (from spec 005 review). The cache is keyed on the route
+    `jev-latest`, which is an alias. When it moves to a new model, cache hits keep returning the
+    old model's answers while misses get the new one, so a run could silently mix models.
+    `Decision.model` records the version; the report must refuse a run that carries more than
+    one.
+  - **Beware the exclusion bias** (from spec 005 review). The intervals most likely to lack an
+    outcome bar are no-trade intervals, which would have scored "no" (a tie is no). Excluding
+    them raises the observed base rate on thin names like TRMD and MFA. Report the base rate
+    with and without them, or score a missing bar as "no" and say so.
+  - **Clip before binning.** A probability may arrive a float residue below 0 (about -1e-16),
+    which the client accepts. Reliability bins need closed edges, or a clip to [0, 1], so no
+    value falls outside every bin.
 - `src/jevcase/report.py` + CLI `jev-case backtest --symbol AAPL --start … --end … --model
   {jev,heuristic} --limit N` → `docs/reports/<symbol>-<date>.html`: metrics table, equity
   curve vs baseline, reliability diagram, latency and cost summary, sampled decision trace.
@@ -225,5 +255,5 @@ the full year.
   (cache, `--limit`, offline-by-default tests) but the first live run may surprise us.
 - Symbol choice for Sprint 6 is unfixed; AAPL is the default because its coverage is verified
   (212,034 rows through 2026-09-28).
-- The 15-minute `continuation` horizon is a starting assumption, not a measured one. Sprint 5's
+- The 15-minute `up` horizon is a starting assumption, not a measured one. Sprint 5's
   calibration output is what should decide it.

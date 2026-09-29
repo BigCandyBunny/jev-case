@@ -67,36 +67,27 @@ BAR_FREQ = "5min"
 """Bars are stamped at their START: the bar stamped T closes five minutes later."""
 
 CHARS_PER_TOKEN = 1.5
-"""Measured, not assumed.
+"""Characters per input token for this state's dense numeric text.
 
-Two live calls on 2026-09-29 differing only in the state (1 char vs 262 chars)
-cost 430 and 593 input tokens: the state contributed 163 tokens for 262
-characters, i.e. **1.61 chars/token**. Dense numeric text tokenizes far worse
-than prose, where four characters per token is the usual rule of thumb — using
-that rule here would have under-counted this state by a factor of 2.5. The
-constant is rounded down to 1.5 so the estimate errs high.
-
-Re-measured on the sprint-004 layout (gap legends, `|`, `bps`), same questions,
-same 430-token overhead, `jev-1.13.0`: a real gap state is 323 chars for 188
-tokens (1.72), and `WORST_CASE` 438 chars for 276 (**1.59**, the densest text
-measured). 1.5 still errs high, by 6% on the worst case.
+Rounded down from the lowest live measurement so the estimate errs high. Dense
+numbers tokenize far worse than prose; the prose rule of four would under-count
+by 2.5x. Measurements: specs 002 and 004 logs.
 """
 
-QUESTION_OVERHEAD_TOKENS = 430
-"""Input tokens charged for the question definitions alone, measured the same way.
+QUESTION_OVERHEAD_TOKENS = 1869
+"""Input tokens the four question definitions add to every call.
 
-This is a fixed cost per call and is larger than the state itself, so the way to
-cut the bill is fewer calls or terser question criteria — not a shorter state.
+Larger than the state, because each question carries the state guide (Jev
+answers them in parallel). To cut cost, make fewer calls or shorten the guide;
+a shorter state barely moves the total. Measurement: spec 005 log.
 """
 
 TOKEN_BUDGET = 292
 """Ceiling for the state alone, excluding QUESTION_OVERHEAD_TOKENS.
 
 Exactly `estimate_tokens(render_state(WORST_CASE))`, and a test holds the
-equality; the live API charged 276 for that same string. It was 600 until
-sprint 004, against real states of at most ~210 tokens, so the test that
-"enforced" it could not fail; then 261, from a `WORST_CASE` that was not the
-worst case. Change the layout and this constant must change with it.
+equality, so changing the layout must change this constant deliberately. The
+history of this number, and its live cross-check: spec 004 log.
 """
 
 EXCHANGE_TZ = ZoneInfo("America/New_York")
@@ -160,9 +151,7 @@ class Position:
 def estimate_tokens(text: str) -> int:
     """Estimate input tokens for a state string, without a tokenizer dependency.
 
-    Uses `CHARS_PER_TOKEN`, which was measured against the live API rather than
-    assumed; see that constant for the measurement and why the prose rule of
-    thumb is wrong here.
+    Uses `CHARS_PER_TOKEN`, calibrated against the live API rather than assumed.
     """
     return math.ceil(len(text) / CHARS_PER_TOKEN)
 
@@ -237,10 +226,9 @@ def _validate_window(window: pd.DataFrame) -> None:
     Validation deliberately stops at the window — a defect far back in history
     must not halt every later decision in a backtest.
 
-    Measured 2026-09-29 across all 143 lake symbols (29,605,315 bars): zero
-    non-finite values, zero OHLC violations, zero negative volumes, and exactly
-    two off-grid stamps (CPB, 2024-06-10 19:37:31Z). So these checks fire only on
-    genuinely bad data, never on a normal backtest.
+    A full lake scan found no bar that fails these checks except two off-grid
+    stamps (spec 003 log), so they fire on genuinely bad data, not on a normal
+    backtest.
 
     Raises:
         ValueError: a non-finite value, an OHLC inconsistency, a negative
@@ -281,14 +269,18 @@ def _validate_window(window: pd.DataFrame) -> None:
         )
 
 
-def compact_state(
+def compute_features(
     bars: pd.DataFrame,
     now: pd.Timestamp,
     position: Position,
     *,
     symbol: str = "SYM",
-) -> str:
-    """Render the model-visible state as of `now`.
+) -> StateFeatures:
+    """Compute everything the state carries, as of `now`, as a validated record.
+
+    `render_state` turns the record into the text Jev reads; a heuristic model
+    reads the numbers directly. Every refusal below happens here, before any
+    value reaches either.
 
     Args:
         bars: Frame in the `BAR_COLUMNS` contract, sorted ascending.
@@ -299,9 +291,9 @@ def compact_state(
         symbol: Ticker, for the header.
 
     Returns:
-        A fixed-layout, byte-stable state string. It stays within
-        `TOKEN_BUDGET` whenever every field is inside the bounds `WORST_CASE`
-        documents; a value past one renders wider, not wrong.
+        A `StateFeatures`. Its render stays within `TOKEN_BUDGET` whenever every
+        field is inside the bounds `WORST_CASE` documents; a value past one
+        renders wider, not wrong.
 
     Raises:
         InsufficientHistoryError: fewer than `MIN_BARS` bars closed before `now`.
@@ -418,27 +410,40 @@ def compact_state(
     # Checked by StateFeatures, which owns every rendered-value check.
     unrealised = None if position.side is Side.FLAT else position.unrealised_bps(last)
 
-    return render_state(
-        StateFeatures(
-            symbol=symbol,
-            last_closed=stamp,
-            ret1=ret1,
-            ret3=ret3,
-            ret12=ret12,
-            atr_pct=atr_pct,
-            rvol=rvol,
-            vwap_dev=vwap_dev,
-            volz=volz,
-            range_pos=range_pos,
-            session_min=minutes,
-            stale_min=stale,
-            window_gaps=gaps,
-            recent=tuple(float(r) for r in returns.iloc[-LOOKBACK:]),
-            side=position.side,
-            entry_price=position.entry_price,
-            unrealised_bps=unrealised,
-        )
+    return StateFeatures(
+        symbol=symbol,
+        last_closed=stamp,
+        ret1=ret1,
+        ret3=ret3,
+        ret12=ret12,
+        atr_pct=atr_pct,
+        rvol=rvol,
+        vwap_dev=vwap_dev,
+        volz=volz,
+        range_pos=range_pos,
+        session_min=minutes,
+        stale_min=stale,
+        window_gaps=gaps,
+        recent=tuple(float(r) for r in returns.iloc[-LOOKBACK:]),
+        side=position.side,
+        entry_price=position.entry_price,
+        unrealised_bps=unrealised,
     )
+
+
+def compact_state(
+    bars: pd.DataFrame,
+    now: pd.Timestamp,
+    position: Position,
+    *,
+    symbol: str = "SYM",
+) -> str:
+    """Render the model-visible state as of `now`: `compute_features`, then
+    `render_state`. See `compute_features` for every guarantee and refusal.
+
+    Author: Leif Naess
+    """
+    return render_state(compute_features(bars, now, position, symbol=symbol))
 
 
 @dataclass(frozen=True)
@@ -574,11 +579,10 @@ def _timestamp(value: str) -> pd.Timestamp:
 
 
 MAX_WINDOW_GAPS = 3
-"""Most gaps any real 21-bar window holds.
+"""The most gaps found in any real 21-bar window: TRMD has windows with three
+(spec 004 log).
 
-Measured 2026-09-29 across all 143 lake symbols: TRMD has 11 windows with three
-gaps (e.g. `-18:1375m,-5:7180m,-1:1140m`); every other symbol has at most two,
-and AAPL one. A window with more renders wider than `TOKEN_BUDGET`, not wrong.
+A window with more renders wider than `TOKEN_BUDGET`, not wrong.
 """
 
 WORST_CASE = StateFeatures(
@@ -607,10 +611,8 @@ WORST_CASE = StateFeatures(
 )
 """The widest state found within the stated bounds; `TOKEN_BUDGET` is its size.
 
-Checked, not proven. A per-field sweep to each bound (both signs, 20,001 points
-each), every placement of three gaps, 3,000 random states across the bounds, and
-2.19M real decisions over all lake symbols (the largest real state: 254 tokens)
-found nothing wider. Two earlier versions claimed more than that and were wrong:
-the first let two gaps sit inside `recent_bps` and rounding widen a field; the
-second let -0.0 through as `rangepos=-0.00`, now normalised by `StateFeatures`.
+Found, not proven: by a per-field sweep to each bound, every placement of three
+gaps, random states across the bounds, and real decisions across the lake (spec
+004 log). Two earlier versions of this claim were wrong, and the spec 004 log
+records how.
 """
