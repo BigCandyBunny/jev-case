@@ -87,6 +87,8 @@ def scan_source(source: str, filename: str = "<test>") -> list[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             findings += _scan_success_default(node, lines, filename)
+        if isinstance(node, ast.If):
+            findings += _scan_truthiness_guard(node, lines, filename)
 
     return sorted(set(findings))
 
@@ -147,6 +149,50 @@ def _scan_handler(
     return findings
 
 
+def _negates_a_value(test: ast.expr) -> bool:
+    """`not x` or `not x.attr`, alone or as one arm of an `or`.
+
+    Deliberately narrow. `if x is None: return 0.0` is not flagged — an explicit
+    None test says what absence means. `not x` does not: it folds a genuine 0.0,
+    an empty string and a missing value into one branch.
+    """
+    arms = (
+        test.values
+        if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or)
+        else [test]
+    )
+    return any(
+        isinstance(a, ast.UnaryOp)
+        and isinstance(a.op, ast.Not)
+        and isinstance(a.operand, ast.Name | ast.Attribute)
+        for a in arms
+    )
+
+
+def _scan_truthiness_guard(node: ast.If, lines: list[str], filename: str) -> list[str]:
+    """`if not x: return 0.0` — a missing value answered with a plausible one.
+
+    Added 2026-09-29 after jev-case's `Position.unrealised_bps` shipped exactly
+    this shape (`if ... or not self.entry_price: return 0.0`) and the two
+    shapes above passed it clean. 0 bps is also the true answer for a real
+    position at breakeven, so no caller could tell the missing entry from a
+    flat trade. Carried here from jev-case; trade-flow's copy lacks it.
+    """
+    if not _negates_a_value(node.test):
+        return []
+    returns = [n for n in node.body if isinstance(n, ast.Return)]
+    if not returns or not _is_benign_empty(returns[0].value):
+        return []
+    if _allowed(lines, node):
+        return []
+    return [
+        f"{filename}:{node.lineno}: `if not x: return <benign value>` — a falsy "
+        "test folds a real zero, an empty value and a missing one into one "
+        "branch, then answers all three with something that looks like a result. "
+        "Test `is None` explicitly and raise, or justify with `# silent-ok:`."
+    ]
+
+
 def _scan_success_default(call: ast.Call, lines: list[str], filename: str) -> list[str]:
     """`.get("status", "completed")` — success assumed from an absent answer."""
     if not (isinstance(call.func, ast.Attribute) and call.func.attr == "get"):
@@ -184,6 +230,39 @@ def _scan_success_default(call: ast.Call, lines: list[str], filename: str) -> li
 )
 def test_the_scanner_catches_the_shape(source: str) -> None:
     assert scan_source(source), f"scanner went blind to:\n{source}"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # jev-case Position.unrealised_bps as shipped in Sprint 2.
+        "def f(self, price: float) -> float:\n"
+        "    if self.side is FLAT or not self.entry_price:\n"
+        "        return 0.0\n"
+        "    return price / self.entry_price\n",
+        "def f(x) -> float:\n    if not x:\n        return 0.0\n    return 1 / x\n",
+        "def f(x) -> list:\n    if not x.items:\n        return []\n    return x.items\n",
+    ],
+)
+def test_the_scanner_catches_a_truthiness_guard_returning_a_benign_value(
+    source: str,
+) -> None:
+    assert scan_source(source), f"scanner went blind to:\n{source}"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # An explicit None test says what absence means — not flagged.
+        "def f(x) -> float:\n    if x is None:\n        return 0.0\n    return x\n",
+        # A truthiness guard that raises is the fix, not the bug.
+        "def f(x) -> float:\n    if not x:\n        raise ValueError\n    return x\n",
+        # A truthiness guard returning a real computed value is not benign-empty.
+        "def f(x) -> float:\n    if not x:\n        return compute()\n    return x\n",
+    ],
+)
+def test_the_truthiness_shape_does_not_cry_wolf(source: str) -> None:
+    assert scan_source(source) == []
 
 
 def test_the_scanner_catches_a_logger_error_in_an_except() -> None:

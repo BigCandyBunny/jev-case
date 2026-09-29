@@ -1,0 +1,43 @@
+# Opt in to the shared hooks at ~/.claude/hooks/guard.py.
+# No file here (or a missing section) => that hook does nothing in this repo.
+# Adopted 2026-09-29, after three sprints had shipped with none of them firing.
+
+[tdd]
+# .py under these dirs may not be written before a test is touched this session.
+# scripts/ is included deliberately: export_snapshot.py is the only code that
+# touches the lake, and it shipped in Sprint 001 with no test at all.
+source = ["src", "scripts"]
+
+[spec]
+# A behaviour-changing commit is refused unless a sprint here is `Status: active`
+# and its Decisions & learnings log was updated this session. The same hook runs
+# `sprint_close`: flipping a spec to `done` is refused while any acceptance
+# criterion is still open outside `## Deferred`.
+dir = "specs"
+# What changes NO behaviour — never a list of what counts as code.
+exempt = ["*.md", "specs/*", "tests/*", "test_*.py", ".claude/*", ".gitignore"]
+
+[review]
+# `git push` carrying any of these is refused until a reviewer subagent has
+# FINISHED this session. That is this whole package: the lake reader, the state
+# the model sees, and (from Sprint 004) the client, policy and backtest — every
+# place a look-ahead leak or a plausible wrong number would reach a result.
+#
+# Replaces a memory note ("run adversary before pushing") written 2026-09-29 after
+# Sprints 000-002 were pushed unreviewed. A note is prose; this is the mechanism.
+#
+# Limitation, per house/enforcement.md: it proves a review ran this session, not
+# that it covered the code being pushed. Re-run adversary after any post-review
+# edit to these paths — the hook will not demand it.
+#
+# tests/ is included because here the tests ARE the guards: the look-ahead and
+# validation tests are what stop a leak or a plausible wrong value, and a push
+# that weakens or deletes them is as risky as one that changes src/. A review
+# found this gap on 2026-09-29.
+paths = ["src/*", "scripts/*", "tests/*"]
+agents = ["adversary"]
+
+[ci]
+# The one gate. .github/workflows/ci.yml runs the same target.
+gate = "make check"
+timeout = 600
