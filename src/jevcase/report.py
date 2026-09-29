@@ -260,8 +260,8 @@ th, td { padding: 3px 10px; border-bottom: 1px solid #eee; text-align: right; } 
 <div class="wide"><table>
 <tr><th>Bin</th><th>{{ d.jev.label }} n</th><th>stated</th><th>observed</th><th>95% CI</th><th>{{ d.heuristic.label }} n</th><th>stated</th><th>observed</th><th>95% CI</th></tr>
 {% for a, b in q.bins %}<tr><td>[{{ fmt(a.lo, ".1f") }}, {{ fmt(a.hi, ".1f") }}{{ "]" if loop.last else ")" }}</td>
-<td data-k="jev-{{ q.id }}-bin{{ loop.index0 }}-n">{{ a.n }}</td><td data-k="jev-{{ q.id }}-bin{{ loop.index0 }}-stated">{{ fmt(a.mean_p, ".3f") }}</td><td>{{ fmt(a.freq, ".3f") }}</td><td>{{ ci(a) }}</td>
-<td data-k="heur-{{ q.id }}-bin{{ loop.index0 }}-n">{{ b.n }}</td><td data-k="heur-{{ q.id }}-bin{{ loop.index0 }}-stated">{{ fmt(b.mean_p, ".3f") }}</td><td>{{ fmt(b.freq, ".3f") }}</td><td>{{ ci(b) }}</td></tr>
+<td data-k="jev-{{ q.id }}-bin{{ loop.index0 }}-n">{{ a.n }}</td><td data-k="jev-{{ q.id }}-bin{{ loop.index0 }}-stated">{{ fmt(a.mean_p, ".3f") }}</td><td data-k="jev-{{ q.id }}-bin{{ loop.index0 }}-observed">{{ fmt(a.freq, ".3f") }}</td><td data-k="jev-{{ q.id }}-bin{{ loop.index0 }}-ci">{{ ci(a) }}</td>
+<td data-k="heur-{{ q.id }}-bin{{ loop.index0 }}-n">{{ b.n }}</td><td data-k="heur-{{ q.id }}-bin{{ loop.index0 }}-stated">{{ fmt(b.mean_p, ".3f") }}</td><td data-k="heur-{{ q.id }}-bin{{ loop.index0 }}-observed">{{ fmt(b.freq, ".3f") }}</td><td data-k="heur-{{ q.id }}-bin{{ loop.index0 }}-ci">{{ ci(b) }}</td></tr>
 {% endfor %}</table></div>
 {% endfor %}
 <h2 id="equity">Equity, secondary</h2>

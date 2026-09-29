@@ -233,6 +233,10 @@ def test_every_figure_sits_under_its_own_arm() -> None:
                 assert cell(page, f"{key}-{q}-bin{j}-n") == str(b.n)
                 stated = "n/a" if b.mean_p is None else f"{b.mean_p:.3f}"
                 assert cell(page, f"{key}-{q}-bin{j}-stated") == stated
+                observed = "n/a" if b.freq is None else f"{b.freq:.3f}"
+                assert cell(page, f"{key}-{q}-bin{j}-observed") == observed
+                interval = "n/a" if b.n == 0 else f"{b.ci_lo:.2f}–{b.ci_hi:.2f}"
+                assert cell(page, f"{key}-{q}-bin{j}-ci") == interval
             label = arm.label
             assert f"{label}: n={st.n}, Brier {st.brier:.4f}" in page  # chart title
         s = arm.result.summary

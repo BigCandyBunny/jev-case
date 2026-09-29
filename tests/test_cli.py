@@ -147,3 +147,58 @@ def test_live_report_over_one_trading_day(tmp_path: Path) -> None:
     page = out.read_text()
     assert "jev-" in page and 'id="usage"' in page
     assert "Fresh calls / from cache</td><td>57 / 0" in page
+
+
+class _NoClient:
+    """Stands in for TypeSafeClient: the command must not reach the network here."""
+
+    def __init__(self, **_: object) -> None: ...
+
+    def __enter__(self) -> _NoClient:
+        return self
+
+    def __exit__(self, *_: object) -> None: ...
+
+
+def _invoke(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *extra: str
+) -> Path | None:
+    """Run `jev-case report` on a fixture snapshot and return the cache directory
+    the Jev arm was given."""
+    import typesafe_sdk
+    from typer.testing import CliRunner
+
+    from jevcase import cli
+
+    seen: dict[str, object] = {}
+
+    def capture(bars: object, **kw: object) -> Path:
+        seen["jev"] = kw["jev"]
+        return tmp_path / "page.html"
+
+    monkeypatch.setattr(typesafe_sdk, "TypeSafeClient", _NoClient)
+    monkeypatch.setattr(cli, "make_report", capture)
+    monkeypatch.setenv("TYPESAFE_API_KEY", "test-only")
+    snapshot = Path(__file__).parent / "fixtures" / "AAPL_min5_sample.parquet"
+    run = CliRunner().invoke(
+        cli.app, ["report", "--snapshot", str(snapshot), "--symbol", "AAPL", *extra]
+    )
+    assert run.exit_code == 0, run.output
+    cache = getattr(seen["jev"], "cache", None)
+    return getattr(cache, "directory", None)
+
+
+def test_the_cache_defaults_to_data_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from jevcase.cli import REPO
+
+    assert _invoke(monkeypatch, tmp_path) == REPO / "data" / "cache"
+
+
+def test_a_second_draw_gets_its_own_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A second draw of a window must not read, or overwrite, the first draw's answers."""
+    other = tmp_path / "draw2"
+    assert _invoke(monkeypatch, tmp_path, "--cache-dir", str(other)) == other
