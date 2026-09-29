@@ -1,0 +1,2 @@
+/home/leif/projects/jev-case/docs/reports/AAPL-20260801T0000Z-20260901T0000Z.html
+uv run --frozen jev-case report --snapshot  --symbol AAPL --start 2026-08-01   170.19s user 0.93s system 29% cpu 9:40.40 total

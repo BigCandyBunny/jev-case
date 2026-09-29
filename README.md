@@ -19,8 +19,8 @@ equity curve can happen by accident. Accidental calibration cannot.
 
 | | |
 |---|---|
-| Built | Bar snapshots from the trade-flow lake; the state Jev reads; the Jev client, with typed questions, validation, a response cache and a heuristic stand-in; outcome functions and a signal check; the policy and the backtest; the calibration report |
-| Next | A full run (spec 009) |
+| Built | Bar snapshots from the trade-flow lake; the state Jev reads; the Jev client, with typed questions, validation, a response cache and a heuristic stand-in; outcome functions and a signal check; the policy and the backtest; the calibration report; a year's run and its findings |
+| Result | On a year of AAPL, Jev's `big_move` is not calibrated: it states about 0.54 where the rate is 0.309 (Brier skill −0.245). See [docs/findings.md](docs/findings.md) |
 
 `specs/` is the source of truth for progress, and `docs/plans/jev-case-plan.md` is the approved
 plan.
@@ -185,6 +185,18 @@ Wilson intervals, Jev beside the heuristic. `up` follows, then both equity curve
 latency and cost, then a sample of the trace. Every excluded decision is counted by cause. Jev
 is not deterministic, so each page is one draw. Answers are cached in `data/cache/`, so a re-run
 is free and returns the same draw. `--limit N` caps a run at N bars, which bounds the bill.
+
+## Reproducing the findings
+
+```bash
+SNAP=data/snapshot/AAPL_min5_20250101T0000Z_20260902T0000Z.parquet
+uv run python scripts/export_snapshot.py AAPL --start 2025-01-01 --end 2026-09-02  # needs the lake
+uv run jev-case report --snapshot $SNAP --symbol AAPL --start 2026-08-01 --end 2026-09-01
+docs/findings/run.sh    # two more draws of the month, then the year: about 2 hours, about $2.20
+```
+
+The pages and run logs behind every figure in `docs/findings.md` are in `docs/findings/`.
+`docs/integration.md` says what folding this into trade-flow would touch.
 
 ## Setup
 

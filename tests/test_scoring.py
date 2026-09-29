@@ -195,3 +195,5 @@ def test_a_trimmed_arm_keeps_each_probability_with_its_own_bar() -> None:
     assert b.up.ps == (0.24, 0.26, 0.27)
     assert b.big_move.ps == (0.76, 0.74, 0.73)
     assert b.up.ys == tuple(up_outcome(FRAME, at(i)) for i in (24, 26, 27))
+    # up's outcomes on 24..27 happen to read the same trimmed or not; big_move's do not
+    assert b.big_move.ys == tuple(big_move_outcome(FRAME, at(i)) for i in (24, 26, 27))
