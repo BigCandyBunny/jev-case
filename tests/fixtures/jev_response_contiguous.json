@@ -1,0 +1,6 @@
+{
+  "_recorded": "2026-09-29T13:54Z live, route jev-latest, scripts/record_jev_fixtures.py",
+  "_question_set_digest": "67e854464b276449f4a45d726579892afc2125fc812dd1a2d81d9f49e52288eb",
+  "state": "AAPL 5min last_closed=2026-08-03T18:25Z\nret1=-0.137% ret3=-0.150% ret12=-0.553%\natr14=0.156% rvol20=9.1bps vwapdev20=-0.314% volz20=-0.15 rangepos=0.05\nsession_min=300/390 stale_min=0 window_gaps[ret_from_newest:min]=none\nrecent_bps[oldest->newest,|marks_gap]= -14 -9 +8 -18 -10 +4 +4 -5 -2 +8 -10 -14\nposition=flat",
+  "response_body": "{\"model\":\"jev-1.13.0\",\"answers\":{\"regime\":{\"type\":\"choice\",\"choice\":\"trend_down\",\"confidence\":0.66,\"probabilities\":{\"chop\":0.22,\"trend_up\":0.0,\"trend_down\":0.78}},\"direction\":{\"type\":\"choice\",\"choice\":\"flat\",\"confidence\":0.29,\"probabilities\":{\"long\":0.04,\"short\":0.43,\"flat\":0.53}},\"up\":{\"type\":\"noul\",\"noul\":0.39},\"vol_stress\":{\"type\":\"score\",\"score\":0.89,\"confidence\":0.68,\"legend\":{\"0\":\"calm: moves and volume well below normal\",\"1\":\"quiet: somewhat below normal\",\"2\":\"normal\",\"3\":\"elevated: moves or volume clearly above normal\",\"4\":\"extreme: disorderly, very large moves or volume\"},\"probabilities\":{\"0\":0.25,\"1\":0.63,\"2\":0.1,\"3\":0.02,\"4\":0.0}}},\"usage\":{\"input_tokens\":2045,\"output_tokens\":110}}"
+}

@@ -17,8 +17,7 @@ The house rules above are imported, never pasted. Everything below is specific t
 
 One question answered with evidence: do Jev's typed probabilities mean anything on real bars?
 The pipeline is snapshot → state → one parallel Jev call → policy → backtest → calibration report.
-The **calibration report** (Brier score, reliability diagram on the `continuation` Noul) is the
-payload. A flattering equity curve can happen by accident; accidental calibration cannot.
+The **calibration report** (Brier score, reliability diagram on the `up` Noul) is the payload. A flattering equity curve can happen by accident; accidental calibration cannot.
 
 The plan is `docs/plans/jev-case-plan.md`. Sprint state is `/sprint status`, not this file.
 
@@ -29,9 +28,9 @@ The plan is `docs/plans/jev-case-plan.md`. Sprint state is `/sprint status`, not
   reproduces on a machine that has never seen the lake.
 - **No runtime dependency on trade-flow.** Logic borrowed from it (`bar_source.py`,
   `feature_engine.py`, `gate.py`) is copied with a file:line citation, not imported.
-- **The gate never needs the network.** Live API tests carry `@pytest.mark.live`, deselected by
-  default, and `make live` runs them. None exist yet — the first arrives with the Jev client in
-  sprint 004. `.env` holds `TYPESAFE_API_KEY` and is never committed.
+- **The gate never needs the network.** Offline tests replay recorded live responses through the
+  SDK's `transport=` hook. The one `@pytest.mark.live` test is deselected by default, and
+  `make live` runs it. `.env` holds `TYPESAFE_API_KEY` and is never committed.
 
 ## 3. The Jev contract — measured 2026-09-29, not taken from docs
 
@@ -39,8 +38,18 @@ The plan is `docs/plans/jev-case-plan.md`. Sprint state is `/sprint status`, not
 - `Score` returns a **continuous** value against a **zero-indexed** legend. Indexing the legend
   with it is an off-by-one that looks plausible in a report.
 - `Noul` returns only `noul` — **no confidence field**.
-- Question definitions cost **430 input tokens per call**, more than the state (~163). The cost
-  lever is fewer calls or terser criteria, not a shorter state.
+- Question definitions cost **1,869 input tokens per call** (spec 005), about ten times a typical
+  state (188 for a gap state). Each of the four carries the state guide, because Jev
+  answers them in parallel. The cost lever is fewer calls or a terser guide, not a shorter state.
+  Three terse questions without the guide cost 430 (spec 002).
+- **Numbers live in spec logs, labelled measured or derived. Docstrings state rules.** Every
+  blocker in spec 005's review rounds was a number or derivation written into a docstring ahead
+  of the evidence.
+- **Jev is not deterministic.** Identical calls return slightly different answers (a Noul came back
+  as 0.42/0.42/0.43). The response cache freezes one sample per state, so any result is one draw.
+- **The SDK checks almost nothing.** It accepts a response that omits answers. Its schema also
+  defines `choice` as the argmax, `score` as the probability-weighted mean and `legend` as the asked
+  criteria, and it checks none of them. `decide.py` checks all of these. Never rely on the SDK.
 - Dense numeric text tokenizes at **1.61 chars/token**, not the prose rule of 4.
 
 ## 4. The two failure classes this repo is organised against
