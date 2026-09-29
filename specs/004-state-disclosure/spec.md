@@ -37,7 +37,8 @@ Review round 1 (adversary NO-GO on 3d710ab):
 - [x] `README.md` describes what exists today, and only that
 
 Review round 2 (adversary NO-GO on d8f7c5c):
-- [x] Negative zero is normalised in every numeric field, so no value renders as `-0`
+- [x] Exact negative zero is normalised in every numeric field, so a zero never renders as `-0`;
+      a value that rounds to zero keeps its true sign (`volz20=-0.00`)
 - [x] The budget claim is stated as checked, not proven, in the README, spec and docstrings
 - [x] The `last_closed` UTC check and the `entry_price` check each have a test that kills them
 - [x] The module docstring says which two fields are not checked: `symbol` and `session_min`
@@ -150,3 +151,19 @@ budget test; adversary GO.
   Those raise a generic `vwapdev is nan`, which is correct, because no VWAP exists. The
   backtest sprint's plan now gives them a specific error and records them as `abstain`.
 - 2026-09-29: Mutation result: **69 mutations, 0 unexpected**.
+- 2026-09-29: Round 3 NO-GO on one line of this spec, and the author had predicted it. The
+  criterion "no value renders as `-0`" overclaimed. Normalisation removes exact -0.0 only. A tiny
+  negative, such as a one-tick drop on a stock above $200 (under 0.5 bps), still renders `-0`.
+  The review found 46 such scalar renders and 96 `recent_bps` tokens in 16,030 real states. That
+  is truthful sign information. It costs no width, since signed formats always carry a sign
+  character, and it does not split the cache, since the values really differ. The code is right;
+  the criterion is reworded.
+
+## Follow-ups from spec 004 review round 3 (hardening, not blocking)
+
+- `float()` coercion in `StateFeatures.__post_init__` (added in 50c1d64) accepts strings and
+  bools: `ret1="0.1"` renders, and `ret1=True` renders as `100.000%`. Before 50c1d64,
+  `math.isfinite` raised on both. `compact_state` never passes either. Check the type before
+  coercing.
+- `test_an_open_position_needs_a_positive_finite_entry` does not kill its guard. NaN already fails
+  `> 0`, so removing `math.isfinite` survives. Add `float("inf")` to the parametrize list.
