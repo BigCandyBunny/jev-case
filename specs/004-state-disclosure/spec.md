@@ -161,9 +161,10 @@ budget test; adversary GO.
 
 ## Follow-ups from spec 004 review round 3 (hardening, not blocking)
 
-- `float()` coercion in `StateFeatures.__post_init__` (added in 50c1d64) accepts strings and
-  bools: `ret1="0.1"` renders, and `ret1=True` renders as `100.000%`. Before 50c1d64,
-  `math.isfinite` raised on both. `compact_state` never passes either. Check the type before
-  coercing.
+- `StateFeatures.__post_init__` accepts non-float types. `ret1="0.1"` renders, which is new in
+  50c1d64: the `float()` coercion added there turns the string into a number, where before
+  `math.isfinite` raised on it. `ret1=True` renders as `+100.000%`, and that predates
+  50c1d64: bool is an int, so `math.isfinite(True)` is true. `compact_state` never passes
+  either. Check the type before coercing.
 - `test_an_open_position_needs_a_positive_finite_entry` does not kill its guard. NaN already fails
   `> 0`, so removing `math.isfinite` survives. Add `float("inf")` to the parametrize list.
