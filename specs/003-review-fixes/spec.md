@@ -26,6 +26,14 @@ Round 2 (adversary NO-GO on 3c5788e):
 - [x] `unrealised` passes the finite guard
 - [x] Timestamps render in UTC whatever the input frame's timezone
 
+Round 3 (adversary NO-GO on bc6bf1b):
+- [x] Duplicate timestamps are refused, with tests for a repeated bar and a shared stamp
+- [x] The validation window's size is pinned at both edges (bar −21 refused, bar −22 unread)
+- [x] A zero or negative price is refused
+- [x] `session_min` is read from `now`, and `stale_min` states how old the newest bar is
+- [x] The naive-`now`, `open`-term and snapshot-sort guards each have a test that kills them
+- [x] Snapshot names carry the full UTC window, and an existing snapshot is not overwritten
+
 Carried from 001:
 - [x] `scripts/export_snapshot.py` has a testable seam and a test
 
@@ -38,8 +46,8 @@ Ship:
 
 ## Scope / non-goals
 
-- In: the two review rounds' must-fix lists; the house-rule wiring.
-- Out: the four design questions below — decided by Leif before 004.
+- In: the three review rounds' must-fix lists; the house-rule wiring.
+- Out: the design questions below — decided by Leif before 004.
 
 ## Approach
 
@@ -93,10 +101,32 @@ mutants to die.
   a direct unit test now holds it. Round-2 mutation result: **28 mutations, 0 unexpected**.
 - 2026-09-29: `export_snapshot.py` logic moved to `jevcase.snapshot` with seven tests, written
   red against a stub. The real AAPL August export is unchanged: 1,638 bars, same span.
+- 2026-09-29: Round 3 NO-GO, and the round-2 entry above overclaimed. "Both directions are
+  mutation-tested" was true of the two mutants tried, but shrinking the window to 6 bars left
+  all 95 tests green — every corruption test hit the same interior bar. Now pinned at both edges.
+- 2026-09-29: Two input invariants were missing from my own lake scan, and the review found
+  them: duplicate stamps (`is_monotonic_increasing` is non-strict) and non-positive prices
+  (`low=0` rendered `atr14=7.307%`). Its re-scan found zero of either in 29.6M bars, so both
+  checks are free. Duplicates are checked over the whole frame, unlike bar values: a repeated
+  stamp is a broken join, not a data blip.
+- 2026-09-29: Leif chose the clock fix. `session_min` now reads `now`, not the last bar's start
+  stamp, which ran one bar behind and at every open reported yesterday's `385/390`. A new
+  `stale_min` field states the gap from the newest bar's close to `now`: 0 mid-session, 1050 at a
+  normal open (17.5 h), more across a weekend. The same bars at a later `now` used to render
+  byte-identical state — stale data presented as current.
+- 2026-09-29: Two tests that looked sufficient were not. The snapshot-sort test read its output
+  back through `load_bars`, which sorts again, so it could not see an unsorted file; it now reads
+  the raw parquet. And the extended-hours guard had no winter test: a 03:30 EST bar read with a
+  fixed daylight offset becomes 04:30 and passes. Round-3 mutation result, now covering
+  `snapshot.py` too: **43 mutations, 0 unexpected**.
+- 2026-09-29: `tests/*` added to `[review]` paths: here the tests are the guards, and a push
+  deleting the look-ahead tests needed no review. `jev-case = "jevcase.cli:app"` removed from
+  `pyproject.toml` — it named a module that does not exist; the CLI arrives in the report sprint.
 
 ## Open design questions (for Leif, before 004)
 
 - Overnight gaps: `ret1` at a session's first bar is the overnight return, labelled 5-minute.
+  `stale_min` now discloses the gap, but the returns themselves still span it.
 - `rvol20` renders at one significant figure; `9.1bps` would carry 10x the information.
 - `price_basis` is validated and never consumed.
 - The token-budget test cannot fail on a fixed-width layout.

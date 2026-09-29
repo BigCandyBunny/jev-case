@@ -290,8 +290,22 @@ def test_session_minutes_are_the_same_in_summer_and_winter(open_utc: str) -> Non
     model it was an hour later in the session for five months of the year."""
     bars = _session_bars(open_utc)
     now = bars["timestamp"].iloc[30]
-    # The last closed bar is index 29: 29 bars after the open, 145 minutes.
-    assert _session_min(compact_state(bars, now, FLAT)) == 145
+    # The clock reads the decision instant, not the last bar's start stamp:
+    # `now` is 30 bars after the open, 150 minutes. (Reading the last bar's
+    # stamp gave 145 — one bar behind the decision, always.)
+    assert _session_min(compact_state(bars, now, FLAT)) == 150
+
+
+def test_a_winter_pre_dawn_bar_is_refused() -> None:
+    """The extended-hours check must use the real New York offset in winter.
+
+    A last closed bar at 03:30 EST is 08:30Z. Read with a fixed daylight-time
+    offset it becomes 04:30 and passes the 04:00 floor, so a check with no DST
+    handling survived mutation until this test existed.
+    """
+    bars = _session_bars("2026-01-15T06:05:00Z")  # 30 bars: last closed 08:30Z
+    with pytest.raises(ValueError, match="session"):
+        compact_state(bars, bars["timestamp"].iloc[30], FLAT)
 
 
 def test_a_bar_outside_extended_hours_is_refused() -> None:

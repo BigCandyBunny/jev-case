@@ -29,8 +29,9 @@ The plan is `docs/plans/jev-case-plan.md`. Sprint state is `/sprint status`, not
   reproduces on a machine that has never seen the lake.
 - **No runtime dependency on trade-flow.** Logic borrowed from it (`bar_source.py`,
   `feature_engine.py`, `gate.py`) is copied with a file:line citation, not imported.
-- **The gate never needs the network.** Live API tests are `@pytest.mark.live`, deselected by
-  default; run them with `make live`. `.env` holds `TYPESAFE_API_KEY` and is never committed.
+- **The gate never needs the network.** Live API tests carry `@pytest.mark.live`, deselected by
+  default, and `make live` runs them. None exist yet — the first arrives with the Jev client in
+  sprint 004. `.env` holds `TYPESAFE_API_KEY` and is never committed.
 
 ## 3. The Jev contract — measured 2026-09-29, not taken from docs
 

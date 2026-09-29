@@ -357,3 +357,123 @@ def test_the_render_is_utc_whatever_the_frames_timezone(bars: pd.DataFrame) -> N
     assert compact_state(ny, now, Position(), symbol="AAPL") == compact_state(
         bars, now, Position(), symbol="AAPL"
     )
+
+
+# --------------------------------------------------------------------------- #
+# Round 3 of the review (NO-GO on bc6bf1b). Each test was written red.
+# --------------------------------------------------------------------------- #
+
+from jevcase.state import MIN_BARS  # noqa: E402
+
+
+def test_a_duplicated_bar_is_refused(bars: pd.DataFrame) -> None:
+    """`is_monotonic_increasing` allows equal stamps. Duplicating bar 58 once
+    rendered `ret3=-0.235%` against a clean `-0.150%`, with no error. The lake
+    has none; concatenating overlapping snapshots in a backtest would."""
+    dup = pd.concat([bars.iloc[:59], bars.iloc[58:59], bars.iloc[59:]]).reset_index(
+        drop=True
+    )
+    with pytest.raises(ValueError, match="duplicate"):
+        compact_state(dup, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+def test_two_bars_sharing_a_stamp_are_refused(bars: pd.DataFrame) -> None:
+    """Same stamp, different values: `ret1=-1.126%`, `atr14=0.286%`, no error."""
+    out = bars.copy()
+    out.loc[58, "timestamp"] = out.loc[57, "timestamp"]
+    with pytest.raises(ValueError, match="duplicate"):
+        compact_state(out, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+@pytest.mark.parametrize(
+    ("offset", "refused"),
+    [
+        (MIN_BARS, True),  # the oldest bar a feature reads (rvol's log-diff)
+        (MIN_BARS + 1, False),  # one further back: read by nothing
+    ],
+)
+def test_the_validation_window_is_exactly_min_bars(
+    bars: pd.DataFrame, offset: int, refused: bool
+) -> None:
+    """Pins both edges. Every other corruption test hits one interior bar, so
+    shrinking the window to the last 6 bars left the whole suite green."""
+    out = bars.copy()
+    out.loc[BAR - offset, "high"] = float("nan")
+    now = bars["timestamp"].iloc[BAR]
+    if refused:
+        with pytest.raises(ValueError):
+            compact_state(out, now, Position(), symbol="AAPL")
+    else:
+        assert compact_state(out, now, Position(), symbol="AAPL") == compact_state(
+            bars, now, Position(), symbol="AAPL"
+        )
+
+
+@pytest.mark.parametrize("value", [0.0, -5.0])
+def test_a_non_positive_price_is_refused(bars: pd.DataFrame, value: float) -> None:
+    """`low=0` once rendered `atr14=7.307%` against a clean `0.156%`. Unlike a
+    wide bar range, no real bar has a price at or below zero — the lake holds
+    none in 29.6M bars — so this costs nothing on real data."""
+    out = bars.copy()
+    out.loc[55, "low"] = value
+    with pytest.raises(ValueError, match="price"):
+        compact_state(out, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+def test_an_open_outside_the_bar_range_is_refused(bars: pd.DataFrame) -> None:
+    """No feature reads `open`, so dropping it from the invariant changed no
+    output and survived mutation. The check exists; now it is held."""
+    out = bars.copy()
+    out.loc[55, "open"] = float(bars.loc[55, "high"]) + 1.0
+    with pytest.raises(ValueError, match="inconsistent"):
+        compact_state(out, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+def test_a_naive_now_is_refused(bars: pd.DataFrame) -> None:
+    now = bars["timestamp"].iloc[BAR].tz_localize(None)
+    with pytest.raises(ValueError, match="naive"):
+        compact_state(bars, now, Position(), symbol="AAPL")
+
+
+# Finding 4 — stale state and the session clock.
+
+
+def _stale(state: str) -> int:
+    match = re.search(r"\bstale_min=(\d+)", state)
+    assert match, f"stale_min not found in:\n{state}"
+    return int(match.group(1))
+
+
+def test_a_fresh_state_reports_zero_staleness(
+    bars: pd.DataFrame, rendered: str
+) -> None:
+    """Mid-session, on the grid: the last bar closed exactly at `now`."""
+    assert _stale(rendered) == 0
+
+
+def test_the_first_decision_of_a_session_reports_the_overnight_gap(
+    bars: pd.DataFrame,
+) -> None:
+    """At the 09:30 open the newest data is the previous day's 15:55 bar.
+
+    It used to render byte-identical to a fresh state, with `session_min=385`
+    from that stale bar. Now the clock reads `now` (0 minutes into the session)
+    and the staleness is stated: the prior bar closed 16:00 EDT, 17.5 hours ago.
+    """
+    gap = int(np.argmax(bars["timestamp"].diff() > pd.Timedelta("5min")))
+    now = bars["timestamp"].iloc[gap]
+    state = compact_state(bars, now, Position(), symbol="AAPL")
+    assert _stale(state) == 17 * 60 + 30
+    assert field(state, "session_min") == 0
+
+
+def test_a_decision_long_after_the_last_bar_is_not_rendered_as_current(
+    bars: pd.DataFrame,
+) -> None:
+    """`now = last_closed + 1 day` used to render byte-identical state."""
+    now = bars["timestamp"].iloc[BAR]
+    later = now + pd.Timedelta(days=1)
+    fresh = compact_state(bars.iloc[:BAR], now, Position(), symbol="AAPL")
+    stale = compact_state(bars.iloc[:BAR], later, Position(), symbol="AAPL")
+    assert fresh != stale
+    assert _stale(stale) == 24 * 60

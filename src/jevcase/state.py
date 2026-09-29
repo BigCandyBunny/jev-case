@@ -229,6 +229,13 @@ def _validate_window(window: pd.DataFrame) -> None:
     if bad.any():
         raise ValueError(f"non-finite OHLCV in bar {stamps.iloc[int(np.argmax(bad))]}")
 
+    bad = (cols[:, :4] <= 0).any(axis=1)
+    if bad.any():
+        raise ValueError(
+            f"non-positive price in bar {stamps.iloc[int(np.argmax(bad))]}. "
+            "Unlike a wide range, which real bars reach, no real price is <= 0."
+        )
+
     bad = (lo > np.minimum(o, c)) | (np.maximum(o, c) > h)
     if bad.any():
         i = int(np.argmax(bad))
@@ -295,6 +302,15 @@ def compact_state(
             "bars must be sorted ascending by timestamp; an unsorted frame "
             "renders wrong returns under an unchanged header and bar count."
         )
+    # `is_monotonic_increasing` allows equal stamps, so the check above passed a
+    # duplicated bar and rendered wrong returns without error. Checked over the
+    # whole frame, unlike bar values: a duplicate stamp is a broken join, not a
+    # data blip, and the lake holds none in 29.6M bars.
+    if not bars["timestamp"].is_unique:
+        raise ValueError(
+            "bars contain duplicate timestamps; a repeated bar distorts every "
+            "return and rolling window it sits in."
+        )
 
     closed = bars.loc[bars["timestamp"] < now]
     if len(closed) < MIN_BARS:
@@ -348,7 +364,17 @@ def compact_state(
             f"last closed bar {stamp} is {local:%H:%M} New York, outside the "
             "04:00-20:00 extended session: bad data or a timezone error."
         )
-    minutes = local_minutes - SESSION_OPEN_LOCAL_MINUTES
+    # The clock reads the decision instant. Reading the last bar's start stamp
+    # ran one bar behind mid-session, and at a session open reported the
+    # previous day's close (`385/390`) as the current time.
+    now_local = now.tz_convert(EXCHANGE_TZ)
+    minutes = now_local.hour * 60 + now_local.minute - SESSION_OPEN_LOCAL_MINUTES
+
+    # Minutes between the newest bar's close and the decision. Zero mid-session;
+    # the overnight gap at every open; larger across a weekend or a halt. Stated
+    # rather than implied, because the same bars at a later `now` used to render
+    # byte-identical state — stale data presented as current.
+    stale = int((now - (stamp + pd.Timedelta(BAR_FREQ))) / pd.Timedelta(minutes=1))
 
     recent = _render_recent(returns.iloc[-LOOKBACK:])
 
@@ -357,7 +383,7 @@ def compact_state(
         f"ret1={ret1:+.3%} ret3={ret3:+.3%} ret12={ret12:+.3%}",
         f"atr14={atr_pct:.3%} rvol20={rvol:.4f} vwapdev20={vwap_dev:+.3%} "
         f"volz20={volz:+.2f} rangepos={range_pos:.2f}",
-        f"session_min={minutes:d}/{SESSION_LENGTH_MINUTES}",
+        f"session_min={minutes:d}/{SESSION_LENGTH_MINUTES} stale_min={stale:d}",
         f"recent_bps[oldest->newest]= {recent}",
     ]
 

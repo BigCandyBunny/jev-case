@@ -38,6 +38,7 @@ def write_snapshot(
     end: pd.Timestamp | str,
     *,
     resolution: str = "min5",
+    overwrite: bool = False,
 ) -> SnapshotInfo:
     """Write `<SYMBOL>_<resolution>_<start>_<end>.parquet` for a half-open window.
 
@@ -47,12 +48,15 @@ def write_snapshot(
         start: Inclusive lower bound; naive values are read as UTC.
         end: Exclusive upper bound; naive values are read as UTC.
         resolution: Carried into the filename.
+        overwrite: Replace an existing snapshot of the same window. Off by
+            default: a silent replace loses the file a past result came from.
 
     Returns:
         The written path, row count, carried price basis and time span.
 
     Raises:
         FileNotFoundError: `source` does not exist.
+        FileExistsError: the target exists and `overwrite` is False.
         MissingPriceBasisError: `source` carries no `price_basis` stamp.
         ValueError: the window is reversed, or holds no bars. An empty file is
             refused because it would later read as a symbol with no activity.
@@ -78,7 +82,14 @@ def write_snapshot(
 
     target_dir.mkdir(parents=True, exist_ok=True)
     symbol = source.stem.upper()
-    target = target_dir / f"{symbol}_{resolution}_{lo:%Y%m%d}_{hi:%Y%m%d}.parquet"
+    # Full UTC time in the name: a date-only name made two windows that differ
+    # only in time of day write the same file.
+    target = (
+        target_dir
+        / f"{symbol}_{resolution}_{lo:%Y%m%dT%H%M}Z_{hi:%Y%m%dT%H%M}Z.parquet"
+    )
+    if target.exists() and not overwrite:
+        raise FileExistsError(f"{target} exists; pass overwrite=True to replace it")
 
     table = pa.Table.from_pandas(frame, preserve_index=True)
     table = table.replace_schema_metadata(

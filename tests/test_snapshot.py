@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from jevcase.bars import load_bars
@@ -58,7 +59,7 @@ def test_the_filename_encodes_symbol_and_window(
     info = write_snapshot(
         source, tmp_path / "out", "2026-09-28T13:30Z", "2026-09-29T00:00Z"
     )
-    assert info.path.name == "AAPL_min5_20260928_20260929.parquet"
+    assert info.path.name == "AAPL_min5_20260928T1330Z_20260929T0000Z.parquet"
 
 
 def test_an_empty_window_raises_rather_than_writing_an_empty_snapshot(
@@ -85,3 +86,46 @@ def test_an_unstamped_source_raises(
 def test_a_missing_source_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         write_snapshot(tmp_path / "NOPE.parquet", tmp_path, "2026-09-28", "2026-09-29")
+
+
+# Round 3 of the review.
+
+
+def test_an_unsorted_source_is_sorted_before_the_window_is_applied(
+    make_parquet: Callable[..., Path],
+    bars_frame: Callable[..., pd.DataFrame],
+    tmp_path: Path,
+) -> None:
+    """The file ON DISK is time-ordered, not just what load_bars returns.
+
+    Reading back through load_bars cannot see this — it sorts again — so an
+    earlier version of this test passed with the sort removed. Anything other
+    than load_bars that reads a snapshot gets the file as written.
+    """
+    shuffled = bars_frame(12).iloc[[5, 0, 11, 3, 8, 1, 10, 2, 7, 4, 9, 6]]
+    source = make_parquet(name="AAPL.parquet", frame=shuffled)
+    info = write_snapshot(
+        source, tmp_path / "out", "2026-09-28T13:35Z", "2026-09-28T13:50Z"
+    )
+    on_disk = pd.read_parquet(info.path).index
+    assert [t.strftime("%H:%M") for t in on_disk] == ["13:35", "13:40", "13:45"]
+
+
+def test_windows_that_differ_only_in_time_of_day_get_different_files(
+    make_parquet: Callable[..., Path], tmp_path: Path
+) -> None:
+    """The name carried the date only, so these two collided."""
+    source = make_parquet(name="AAPL.parquet", rows=12)
+    a = write_snapshot(source, tmp_path, "2026-09-28T13:30Z", "2026-09-29")
+    b = write_snapshot(source, tmp_path, "2026-09-28T13:45Z", "2026-09-29")
+    assert a.path != b.path
+
+
+def test_an_existing_snapshot_is_not_silently_overwritten(
+    make_parquet: Callable[..., Path], tmp_path: Path
+) -> None:
+    source = make_parquet(name="AAPL.parquet", rows=12)
+    write_snapshot(source, tmp_path, "2026-09-28", "2026-09-29")
+    with pytest.raises(FileExistsError):
+        write_snapshot(source, tmp_path, "2026-09-28", "2026-09-29")
+    assert write_snapshot(source, tmp_path, "2026-09-28", "2026-09-29", overwrite=True)

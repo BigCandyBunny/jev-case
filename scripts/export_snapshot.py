@@ -29,13 +29,18 @@ def main(
     end: Annotated[str, typer.Option(help="Exclusive UTC upper bound")],
     lake_root: Annotated[Path, typer.Option()] = DEFAULT_LAKE_ROOT,
     resolution: Annotated[str, typer.Option()] = "min5",
+    overwrite: Annotated[
+        bool, typer.Option(help="Replace an existing snapshot")
+    ] = False,
 ) -> None:
     """Write data/snapshot/<SYMBOL>_<resolution>_<start>_<end>.parquet.
 
     Author: Leif Naess
     """
     source = lake_root / resolution / f"{symbol.upper()}.parquet"
-    info = write_snapshot(source, SNAPSHOT_DIR, start, end, resolution=resolution)
+    info = write_snapshot(
+        source, SNAPSHOT_DIR, start, end, resolution=resolution, overwrite=overwrite
+    )
     typer.echo(
         f"{info.path}\n  rows={info.rows} price_basis={info.price_basis} "
         f"span={info.first} .. {info.last}"

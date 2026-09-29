@@ -29,7 +29,12 @@ exempt = ["*.md", "specs/*", "tests/*", "test_*.py", ".claude/*", ".gitignore"]
 # Limitation, per house/enforcement.md: it proves a review ran this session, not
 # that it covered the code being pushed. Re-run adversary after any post-review
 # edit to these paths — the hook will not demand it.
-paths = ["src/*", "scripts/*"]
+#
+# tests/ is included because here the tests ARE the guards: the look-ahead and
+# validation tests are what stop a leak or a plausible wrong value, and a push
+# that weakens or deletes them is as risky as one that changes src/. A review
+# found this gap on 2026-09-29.
+paths = ["src/*", "scripts/*", "tests/*"]
 agents = ["adversary"]
 
 [ci]
