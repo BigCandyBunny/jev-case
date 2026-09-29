@@ -1,6 +1,6 @@
 # Sprint 004 — State Disclosure
 
-Status: active   Updated: 2026-09-29
+Status: done     Updated: 2026-09-29
 
 ## Outcome
 
@@ -44,7 +44,7 @@ Review round 2 (adversary NO-GO on d8f7c5c):
 - [x] The module docstring says which two fields are not checked: `symbol` and `session_min`
 - [x] The zero-volume VWAP failure and its handling are in the plan's backtest sprint
 
-- [ ] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
+- [x] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
       `tests/`
 
 ## Scope / non-goals
@@ -158,6 +158,11 @@ budget test; adversary GO.
   is truthful sign information. It costs no width, since signed formats always carry a sign
   character, and it does not split the cache, since the values really differ. The code is right;
   the criterion is reworded.
+- 2026-09-29: GO at 2972afa, after three NO-GO rounds on this sprint. Each blocker was a false
+  claim, not a code defect: a worst case that was not the worst, then a `-0.0` edge, then a
+  sentence overclaiming the `-0` fix. The code itself cleared every round's checks. Among them:
+  2.19M real decisions with no validation failure, and 69 mutations with 0 unexpected.
+- 2026-09-29: Sprint closed.
 
 ## Follow-ups from spec 004 review round 3 (hardening, not blocking)
 
