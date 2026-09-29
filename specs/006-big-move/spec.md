@@ -1,6 +1,6 @@
 # Sprint 006 — Big Move
 
-Status: active   Updated: 2026-09-29
+Status: done     Updated: 2026-09-29
 
 ## Outcome
 
@@ -33,7 +33,7 @@ every spec carries a provenance table.
 - [x] `specs/TEMPLATE.md` has a provenance section, and this spec's table is filled in
 - [x] Fixtures are re-recorded and cost is re-measured with the five questions
 - [x] The plan is renumbered: backtest is 007, calibration 008, the full run 009
-- [ ] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
+- [x] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
       `tests/`
 
 ## Scope / non-goals
@@ -198,9 +198,11 @@ The order is the lesson of spec 005:
 - 2026-09-29: Review round 2 (scoped) NO-GO, on four sentences. The code checked out.
   - **The reflections lede failed a second time:** "each measured number names its source",
     while two still named none. Worse, one of the two was false, not only unsourced.
-    "`continuation` still got 0.42 on states where it had no answer" came from bar 60, where
-    ret3 is -0.150%, so that state had an answer. The example is removed; the page now cites
-    the 5.9% of ret3 = 0 bars, which a spec 005 reviewer measured.
+    "`continuation` still got 0.42 on states where it had no answer" was unbacked. The spec 005
+    log doesn't name the state behind that 0.42, but both recorded states have ret3 ≠ 0 (bar 60
+    at -0.150%, bar 81 at +0.176%), so it cannot have come from a state with no answer. The
+    example is removed. The page now cites the 5.9% of bars where ret3 = 0, which a spec 005
+    reviewer measured.
   - The `BIG_MOVE_K` docstring still said "the widest spread", after everything else had been
     re-justified as "reasonable, not an optimum". This is the incomplete-fix shape again, one
     round after `QUESTION_OVERHEAD_TOKENS`.
@@ -217,3 +219,8 @@ The order is the lesson of spec 005:
   a value 2e-9 past 2 dp is not snapped, and the review showed a snap widened to 0.004 had
   survived. A duplicate on the last-close bar is also covered, not only one on the outcome
   bar. Both mutants are killed.
+- 2026-09-29: GO at b612001, from the scoped round-2 review. Its two remaining nits were fixed
+  in docs before closing. The −1.1e-16 value is relabelled derived, because it is float
+  arithmetic, not a value the API was seen returning. And "came from bar 60" is replaced by
+  what the evidence supports.
+- 2026-09-29: Sprint closed.

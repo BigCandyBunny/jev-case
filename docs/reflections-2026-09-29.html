@@ -158,7 +158,7 @@ coarse.</strong></p>
   <tbody>
     <tr><td><code>-0.0</code> rendering as <code>-0.00</code></td><td>An IEEE sign convention, not precision</td></tr>
     <tr><td><code>1.0 + 1e-17 == 1.0</code> in a test</td><td>My test-design error</td></tr>
-    <tr><td>A −1.1e-16 probability residue</td><td>The API's own floating-point subtraction (measured: 1 − 0.33 − 0.33 − 0.34; the spec 005 log)</td></tr>
+    <tr><td>A −1.1e-16 probability residue</td><td>The API's own floating-point subtraction (derived: 1 − 0.33 − 0.33 − 0.34 in floating point; the spec 005 log)</td></tr>
     <tr><td>Probabilities off by 0.01</td><td>2 dp quantisation: an error of 0.005, about 10¹³ times float error (derived: 0.005 against the worst possible float residue over 2 dp splits, 2.22e-16, enumerated in the spec 005 log)</td></tr>
     <tr><td>A worst case that wasn't the worst</td><td>Rounding at format boundaries: a search problem</td></tr>
   </tbody>
