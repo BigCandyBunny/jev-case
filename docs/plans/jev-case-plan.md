@@ -181,7 +181,9 @@ Red test first: a `raw` snapshot is refused.
 state at once, both call the API, and `os.replace` keeps the last answer. The first process's run
 used sample 1, but a replay returns sample 2. If this sprint's backtest runs in more than one
 process, the cache must refuse to overwrite an existing entry (create it with `O_EXCL`) and return
-what is stored. A single-process backtest is unaffected.
+what is stored. A single-process backtest is unaffected. **Resolved in spec 007:**
+`run_backtest` is single-process, so no cache change is needed. Any future parallel runner must
+take this item back up.
 
 **Zero-volume windows (found 2026-09-29, spec 004 review).** When all 20 bars in the window have
 zero volume, VWAP is 0/0 and `compact_state` raises. The message is currently a generic
