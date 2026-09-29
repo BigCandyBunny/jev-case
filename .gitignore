@@ -1,0 +1,19 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Bar snapshots and recorded Jev responses: reproducible from the lake and the API,
+# too large and too account-specific to commit. tests/fixtures/ is committed and is
+# deliberately NOT covered by these rules.
+data/snapshot/
+data/cache/
+
+# Generated reports
+docs/reports/*.html
+docs/reports/*.png
