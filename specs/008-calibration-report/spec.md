@@ -1,6 +1,6 @@
 # Sprint 008 — Calibration Report
 
-Status: active   Updated: 2026-09-29
+Status: done   Updated: 2026-09-29
 
 ## Outcome
 
@@ -34,7 +34,7 @@ draw of a non-deterministic model, on one symbol and period.
 - [x] The report renders from a fixture run in `make check`, offline
 - [x] One `@pytest.mark.live` test renders a report over one trading day through the real API
 - [x] The provenance table is filled in
-- [ ] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
+- [x] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
       `tests/`
 
 ## Scope / non-goals
@@ -148,3 +148,12 @@ open the smoke report and check every number against the trace; adversary GO.
   (1 + 5e-10 must average to 1.0). One designed survivor: tolerance applied on p instead of
   p * bins, equivalent at real 1e-16 residues. Sprint 008 totals: 45 mutants, 44 killed,
   1 designed survivor.
+- 2026-09-29: Review round 2: GO on 6fd9536. The reviewer re-ran the round-1 probe: both arms
+  now score n = 26 at base rate 0.615, the heuristic shows `other_arm 49`, and its restricted
+  Brier of 0.2946 matches an independent numpy recomputation. Two test gaps, code correct
+  today, carried to the start of sprint 009 rather than fixed here, since a test edit after
+  the GO would need another round: (1) `_restrict` could misalign the heuristic's `ps`
+  (`score.ps[:len(kept)]` survives); add a pairing test where the heuristic arm is trimmed
+  from the middle. (2) The bin table's "observed" and "95% CI" cells carry no `data-k` tag,
+  so an arm swap there survives; tag and read them back per arm.
+- 2026-09-29: Sprint closed.
