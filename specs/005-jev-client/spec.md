@@ -1,6 +1,6 @@
 # Sprint 005 — Jev Client
 
-Status: active   Updated: 2026-09-29
+Status: done     Updated: 2026-09-29
 
 ## Outcome
 
@@ -70,7 +70,7 @@ Review round 3 (adversary NO-GO on 836b6bb):
       above one
 - [x] Docstrings in `decide.py` and `state.py` state rules and point to spec logs for numbers
 
-- [ ] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
+- [x] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
       `tests/`
 
 ## Scope / non-goals
@@ -298,5 +298,11 @@ request and parses the response, so the tests exercise its behaviour, not assump
   allowance below 1e-8, and the residue test floors it above 1.1e-16. Anything between passes
   both tests. The scoped review confirmed this by mutation: 1e-10 and 1e-15 survive. That is
   deliberate: the exact 1e-9 is a choice, not a measurement, and the docstring says so. An
-  earlier wording of this entry said -1e-8 "pins its order of magnitude"; it does not. Mutation: **113 mutations, 0 unexpected**. Both 1e-4 and 0.002 are
-  now killed.
+  earlier wording of this entry said -1e-8 "pins its order of magnitude"; it does not.
+  Mutation: **113 mutations, 0 unexpected**. Both 1e-4 and 0.002 are now killed.
+- 2026-09-29: GO at 75ca625, after four NO-GO rounds and a scoped fifth. The code was found sound
+  in each of the last three full rounds. Every later blocker was a claim written ahead of its
+  evidence, and the last three were provenance or wording. Two things ended the loop: measuring
+  instead of rewording (`scripts/measure_jev_cost.py`), and docstrings that state rules while
+  the numbers live here, labelled.
+- 2026-09-29: Sprint closed.
