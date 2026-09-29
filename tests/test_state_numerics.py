@@ -614,3 +614,87 @@ def test_two_gaps_including_a_single_missing_bar_are_both_reported() -> None:
     assert first == 0  # the gap sits under the oldest listed return (-12)
     assert second - first - 1 == 6  # returns -12..-7, then the second gap at -6
     assert len(values) - second - 1 == 6  # returns -6..-1
+
+
+# --------------------------------------------------------------------------- #
+# Sprint 007: typed data refusals. The backtest records these as `abstain`
+# with a reason; any other exception stops the run, so a bug cannot hide as a
+# data problem.
+# --------------------------------------------------------------------------- #
+
+
+def test_a_zero_volume_window_raises_its_own_error(bars: pd.DataFrame) -> None:
+    """All 20 volumes zero makes VWAP 0/0. Real data has this (TRMD, spec 004
+    review). It used to surface as a generic `vwapdev is nan`."""
+    from jevcase.state import NoVolumeError
+
+    out = bars.copy()
+    out.loc[BAR - 20 : BAR - 1, "volume"] = 0.0
+    with pytest.raises(NoVolumeError, match="volume"):
+        compact_state(out, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+def test_some_zero_volume_bars_are_not_a_zero_volume_window(bars: pd.DataFrame) -> None:
+    out = bars.copy()
+    out.loc[BAR - 20 : BAR - 2, "volume"] = 0.0  # the newest bar still traded
+    assert compact_state(out, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [("high", float("nan")), ("low", 0.0), ("volume", -1.0)],
+)
+def test_a_bar_that_fails_validation_raises_invalid_bars(
+    bars: pd.DataFrame, column: str, value: float
+) -> None:
+    from jevcase.state import InvalidBarsError
+
+    out = bars.copy()
+    out.loc[55, column] = value
+    with pytest.raises(InvalidBarsError):
+        compact_state(out, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+def test_duplicate_and_unsorted_frames_raise_invalid_bars(bars: pd.DataFrame) -> None:
+    from jevcase.state import InvalidBarsError
+
+    dup = pd.concat([bars.iloc[:59], bars.iloc[58:59], bars.iloc[59:]]).reset_index(
+        drop=True
+    )
+    with pytest.raises(InvalidBarsError, match="duplicate"):
+        compact_state(dup, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+    backwards = bars.iloc[::-1].reset_index(drop=True)
+    with pytest.raises(InvalidBarsError, match="sorted"):
+        compact_state(backwards, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+def test_a_caller_error_is_not_a_data_refusal(bars: pd.DataFrame) -> None:
+    """An off-grid or naive `now` is a bug in the caller, not bad data. It must
+    stay a plain ValueError so the backtest stops instead of abstaining."""
+    from jevcase.state import InvalidBarsError
+
+    now = bars["timestamp"].iloc[BAR] + pd.Timedelta(minutes=1)
+    with pytest.raises(ValueError) as caught:
+        compact_state(bars, now, Position(), symbol="AAPL")
+    assert not isinstance(caught.value, InvalidBarsError)
+
+
+def test_a_bar_outside_extended_hours_is_a_typed_refusal() -> None:
+    from jevcase.state import InvalidBarsError
+
+    idx = pd.date_range("2026-07-15T02:00:00Z", periods=40, freq="5min")
+    c = [100.0 + 0.1 * ((i * 7) % 11) for i in range(40)]
+    frame = pd.DataFrame(
+        {
+            "timestamp": idx,
+            "open": c,
+            "high": [x + 0.3 for x in c],
+            "low": [x - 0.3 for x in c],
+            "close": c,
+            "volume": [1000.0] * 40,
+            "wap": c,
+            "trade_count": [10] * 40,
+        }
+    )
+    with pytest.raises(InvalidBarsError, match="extended session"):
+        compact_state(frame, frame["timestamp"].iloc[30], Position(), symbol="S")

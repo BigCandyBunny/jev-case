@@ -19,8 +19,8 @@ equity curve can happen by accident. Accidental calibration cannot.
 
 | | |
 |---|---|
-| Built | Bar snapshots from the trade-flow lake; the state Jev reads; the Jev client, with typed questions, validation, a response cache and a heuristic stand-in; outcome functions and a signal check |
-| Next | Policy and backtest (spec 007), calibration report (008), and a full run (009) |
+| Built | Bar snapshots from the trade-flow lake; the state Jev reads; the Jev client, with typed questions, validation, a response cache and a heuristic stand-in; outcome functions and a signal check; the policy and the backtest |
+| Next | Calibration report (spec 008), and a full run (009) |
 
 `specs/` is the source of truth for progress, and `docs/plans/jev-case-plan.md` is the approved
 plan.
@@ -152,6 +152,25 @@ Measured on `jev-1.13.0`:
 The cache key covers the rendered state, the exact question wording and the model route. Changing
 any of them fetches a fresh answer, and a cached answer is re-validated every time it is read.
 
+## The backtest
+
+`run_backtest(bars, model, symbol=...)` replays a snapshot bar by bar:
+- **At each bar the model sees only the bars before it.** The fill is at that bar's open, the
+  first price after the decision, and the position is marked at its close.
+- **The policy** (`jevcase.policy`) enters on a confident `direction` call when `up` agrees and
+  `big_move` clears a floor. It exits after three bars, the questions' 15-minute horizon, or
+  earlier on a confident reversal. Its thresholds are stated and untuned: the showcase is
+  calibration, not a strategy.
+- **Nothing is held overnight, by the clock.** No entry on the 15:55 New York bar, and an open
+  position is closed at its close. The run never asks whether more bars follow, which would
+  read the future. If the data stops earlier (a halt, a half day), the position exits at the
+  next bar's open, and the summary counts the days that ended early.
+- **Every bar gets a trace row, and every non-trade says why.** A known data refusal or a
+  transient API failure is recorded as `abstain` with its reason, and the reason is counted
+  even when a forced exit replaces the abstain. Anything else, such as a bad
+  key or a malformed response, stops the run rather than becoming a quiet run of abstains.
+- **A snapshot that is not dividend-adjusted is refused.**
+
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.13.
@@ -197,6 +216,8 @@ src/jevcase/snapshot.py  export a lake window to data/snapshot/
 src/jevcase/state.py     compact a bar window into the state Jev reads
 src/jevcase/questions.py the five typed questions, and the guide to reading the state
 src/jevcase/outcomes.py  what the market answered: up and big_move, as code
+src/jevcase/policy.py    a Decision and the current position in, one action out
+src/jevcase/backtest.py  replay a snapshot: decide, fill, mark, one trace row per bar
 src/jevcase/decide.py    the Jev client, validation, response cache and heuristic stand-in
 scripts/                 thin CLIs over the modules above
 tests/                   the guards: look-ahead, validation, numerics, mutation-tested

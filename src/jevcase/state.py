@@ -160,6 +160,25 @@ class InsufficientHistoryError(ValueError):
     """Fewer than MIN_BARS closed bars before `now`."""
 
 
+class InvalidBarsError(ValueError):
+    """The bars cannot support a state: a bar fails validation, or the frame is
+    unsorted, duplicated, or has a bar outside the extended session.
+
+    A data refusal, not a bug. The backtest records it as `abstain` with this
+    reason. An unsorted or duplicated frame never gets that far: `run_backtest`
+    checks the whole frame first and stops. A plain ValueError, by contrast, is
+    a caller error or a bug, and stops the run.
+    """
+
+
+class NoVolumeError(ValueError):
+    """Every bar in the 20-bar window traded zero volume, so VWAP is 0/0.
+
+    Real, and not rare on thin names (spec 004 review). No VWAP exists, so the
+    state refuses rather than invents one; the backtest records `abstain`.
+    """
+
+
 def _finite(name: str, value: float) -> float:
     if not math.isfinite(value):
         raise ValueError(
@@ -231,7 +250,7 @@ def _validate_window(window: pd.DataFrame) -> None:
     backtest.
 
     Raises:
-        ValueError: a non-finite value, an OHLC inconsistency, a negative
+        InvalidBarsError: a non-finite value, an OHLC inconsistency, a negative
             volume, or a stamp off the 5-minute grid.
     """
     cols = window[["open", "high", "low", "close", "volume"]].to_numpy(dtype=float)
@@ -240,11 +259,13 @@ def _validate_window(window: pd.DataFrame) -> None:
 
     bad = ~np.isfinite(cols).all(axis=1)
     if bad.any():
-        raise ValueError(f"non-finite OHLCV in bar {stamps.iloc[int(np.argmax(bad))]}")
+        raise InvalidBarsError(
+            f"non-finite OHLCV in bar {stamps.iloc[int(np.argmax(bad))]}"
+        )
 
     bad = (cols[:, :4] <= 0).any(axis=1)
     if bad.any():
-        raise ValueError(
+        raise InvalidBarsError(
             f"non-positive price in bar {stamps.iloc[int(np.argmax(bad))]}. "
             "Unlike a wide range, which real bars reach, no real price is <= 0."
         )
@@ -252,18 +273,20 @@ def _validate_window(window: pd.DataFrame) -> None:
     bad = (lo > np.minimum(o, c)) | (np.maximum(o, c) > h)
     if bad.any():
         i = int(np.argmax(bad))
-        raise ValueError(
+        raise InvalidBarsError(
             f"inconsistent bar {stamps.iloc[i]}: open={o[i]}, high={h[i]}, "
             f"low={lo[i]}, close={c[i]}. A bar outside its own range is bad data."
         )
 
     bad = v < 0
     if bad.any():
-        raise ValueError(f"negative volume in bar {stamps.iloc[int(np.argmax(bad))]}")
+        raise InvalidBarsError(
+            f"negative volume in bar {stamps.iloc[int(np.argmax(bad))]}"
+        )
 
     off = (stamps != stamps.dt.floor(BAR_FREQ)).to_numpy()
     if off.any():
-        raise ValueError(
+        raise InvalidBarsError(
             f"bar {stamps.iloc[int(np.argmax(off))]} is off the 5-minute grid; treating a "
             "stray print as a bar would distort every window it sits in."
         )
@@ -297,8 +320,11 @@ def compute_features(
 
     Raises:
         InsufficientHistoryError: fewer than `MIN_BARS` bars closed before `now`.
-        ValueError: `now` is off the bar grid, a bar the features read is
-            invalid, or any rendered value is non-finite.
+        InvalidBarsError: a bar the features read is invalid, or the frame is
+            unsorted or duplicated.
+        NoVolumeError: the 20-bar window traded no volume.
+        ValueError: `now` is naive or off the bar grid (a caller error), or a
+            computed value is non-finite (a bug).
     """
     # Bars are stamped at their start. With `now` on the grid, `timestamp < now`
     # is exactly "closed by now". Off the grid it is not: `now = T + 1min` admits
@@ -317,7 +343,7 @@ def compute_features(
     bars = bars.assign(timestamp=bars["timestamp"].dt.tz_convert("UTC"))
 
     if not bars["timestamp"].is_monotonic_increasing:
-        raise ValueError(
+        raise InvalidBarsError(
             "bars must be sorted ascending by timestamp; an unsorted frame "
             "renders wrong returns under an unchanged header and bar count."
         )
@@ -326,7 +352,7 @@ def compute_features(
     # whole frame, unlike bar values: a duplicate stamp is a broken join, not a
     # data blip, and the lake holds none in 29.6M bars.
     if not bars["timestamp"].is_unique:
-        raise ValueError(
+        raise InvalidBarsError(
             "bars contain duplicate timestamps; a repeated bar distorts every "
             "return and rolling window it sits in."
         )
@@ -352,6 +378,10 @@ def compute_features(
     log_close = pd.Series(np.log(close.to_numpy()), index=close.index)
     rvol = _finite("rvol", _last(log_close.diff().rolling(WINDOW).std()))
 
+    if float(closed["volume"].iloc[-WINDOW:].sum()) == 0.0:
+        raise NoVolumeError(
+            f"no volume traded in the {WINDOW} bars before {now}, so VWAP is 0/0"
+        )
     pv = (closed["close"] * closed["volume"]).rolling(WINDOW).sum()
     vwap = pv / closed["volume"].rolling(WINDOW).sum()
     vwap_last = _last(vwap)
@@ -379,7 +409,7 @@ def compute_features(
     local = stamp.tz_convert(EXCHANGE_TZ)
     local_minutes = local.hour * 60 + local.minute
     if not EXTENDED_OPEN_LOCAL_MINUTES <= local_minutes < EXTENDED_CLOSE_LOCAL_MINUTES:
-        raise ValueError(
+        raise InvalidBarsError(
             f"last closed bar {stamp} is {local:%H:%M} New York, outside the "
             "04:00-20:00 extended session: bad data or a timezone error."
         )
