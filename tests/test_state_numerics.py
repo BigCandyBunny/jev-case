@@ -61,7 +61,7 @@ def field(state: str, name: str) -> float:
 def recent(state: str) -> list[str]:
     """The recent_bps values — that line only, not whatever follows it."""
     line = next(ln for ln in state.splitlines() if ln.startswith("recent_bps"))
-    return line.split("=", 1)[1].split()
+    return line.split("]=", 1)[1].split()
 
 
 def closed(bars: pd.DataFrame) -> pd.DataFrame:
@@ -167,7 +167,12 @@ def test_rvol_is_the_std_of_log_returns_not_simple_returns(
 ) -> None:
     close = closed(bars)["close"].to_numpy()
     log_ret = np.diff(np.log(close))[-WINDOW:]
-    assert field(rendered, "rvol20") == pytest.approx(log_ret.std(ddof=1), abs=5e-5)
+    # Basis points to one decimal (sprint 004). At 4 decimals of a fraction it
+    # rendered `0.0009` — one significant figure.
+    assert field(rendered, "rvol20") == pytest.approx(
+        1e4 * log_ret.std(ddof=1), abs=0.05
+    )
+    assert re.search(r"\brvol20=\d+\.\dbps\b", rendered)
 
 
 def test_vwap_deviation_is_volume_weighted_not_a_plain_mean(
@@ -477,3 +482,135 @@ def test_a_decision_long_after_the_last_bar_is_not_rendered_as_current(
     stale = compact_state(bars.iloc[:BAR], later, Position(), symbol="AAPL")
     assert fresh != stale
     assert _stale(stale) == 24 * 60
+
+
+# --------------------------------------------------------------------------- #
+# Sprint 004 — disclosure. The fixture's one overnight gap sits between bar 77
+# (2026-08-03 19:55Z, closes 20:00Z) and bar 78 (2026-08-04 13:30Z): 1050 min.
+# A decision at i sees closed bars [i-21, i), so the return at bar 78 — the one
+# spanning the gap — is inside the window for i in 79..98.
+# --------------------------------------------------------------------------- #
+
+GAP_BAR = 78
+
+
+def _gaps(state: str) -> str:
+    match = re.search(r"\bwindow_gaps\[ret_from_newest:min\]=(\S+)", state)
+    assert match, f"window_gaps not found in:\n{state}"
+    return match.group(1)
+
+
+def _at(bars: pd.DataFrame, i: int) -> str:
+    return compact_state(bars, bars["timestamp"].iloc[i], Position(), symbol="AAPL")
+
+
+def test_a_contiguous_window_reports_no_gaps(rendered: str) -> None:
+    assert _gaps(rendered) == "none"
+    assert "|" not in " ".join(recent(rendered))
+
+
+def test_a_gap_three_returns_back_is_located_and_measured(bars: pd.DataFrame) -> None:
+    """At i=81 the returns are bars 78, 79, 80 back from newest: the gap sits
+    under return -3, and its length matches stale_min's definition (1050)."""
+    assert _gaps(_at(bars, GAP_BAR + 3)) == "-3:1050m"
+
+
+def test_recent_bps_marks_where_the_gap_falls(bars: pd.DataFrame) -> None:
+    """The overnight return must not read as one more 5-minute return.
+    `|` precedes it: nine returns before the gap, three from it onward."""
+    values = recent(_at(bars, GAP_BAR + 3))
+    assert values.count("|") == 1
+    bar = values.index("|")
+    assert len(values[:bar]) == 9 and len(values[bar + 1 :]) == 3
+
+
+@pytest.mark.parametrize(
+    ("i", "expected"),
+    [
+        (GAP_BAR, "none"),  # the gap is AFTER the newest bar: that is stale_min's
+        (GAP_BAR + 1, "-1:1050m"),
+        (GAP_BAR + 20, "-20:1050m"),  # last decision whose rolling vol spans it
+        (GAP_BAR + 21, "none"),  # first decision whose window is clean again
+    ],
+)
+def test_the_gap_window_edges_match_what_the_features_read(
+    bars: pd.DataFrame, i: int, expected: str
+) -> None:
+    """Disclosure covers exactly the returns the rolling features are built from:
+    rvol's 20 log returns span bars i-20..i-1."""
+    assert _gaps(_at(bars, i)) == expected
+
+
+def test_gap_minutes_share_stale_mins_definition(bars: pd.DataFrame) -> None:
+    """One definition: time from a bar's close to the next bar's start. At the
+    open the gap is stale_min; one bar later the same gap is in the window."""
+    at_open = _at(bars, GAP_BAR)
+    stale = int(re.search(r"stale_min=(\d+)", at_open).group(1))  # type: ignore[union-attr]
+    assert _gaps(_at(bars, GAP_BAR + 1)) == f"-1:{stale}m"
+
+
+def test_the_state_does_not_depend_on_how_much_history_the_caller_passed(
+    bars: pd.DataFrame,
+) -> None:
+    """`bars=` reported len(closed): the same window rendered `bars=60` or
+    `bars=184233` depending on the caller's slicing."""
+    now = bars["timestamp"].iloc[BAR]
+    full = compact_state(bars, now, Position(), symbol="AAPL")
+    trimmed = compact_state(bars.iloc[BAR - 30 :], now, Position(), symbol="AAPL")
+    assert full == trimmed
+    assert "bars=" not in full
+
+
+# --------------------------------------------------------------------------- #
+# Sprint 004, review round 1 (NO-GO on 3d710ab).
+# --------------------------------------------------------------------------- #
+
+
+def test_the_gap_fields_carry_their_own_legend(bars: pd.DataFrame) -> None:
+    """Nothing told the model what `-3:1050m` or a bare `|` meant."""
+    state = _at(bars, GAP_BAR + 3)
+    assert "window_gaps[ret_from_newest:min]=-3:1050m" in state
+    assert "recent_bps[oldest->newest,|marks_gap]=" in state
+
+
+def _holed(drop: list[int], n: int = 40) -> pd.DataFrame:
+    """Contiguous summer-session bars 13:30Z.., with the given rows removed."""
+    idx = pd.date_range("2026-07-15T13:30:00Z", periods=n, freq="5min")
+    close = [100.0 + 0.1 * ((i * 7) % 11) for i in range(n)]
+    frame = pd.DataFrame(
+        {
+            "timestamp": idx,
+            "open": close,
+            "high": [c + 0.3 for c in close],
+            "low": [c - 0.3 for c in close],
+            "close": close,
+            "volume": [1000.0 + 37 * ((i * 5) % 13) for i in range(n)],
+            "wap": close,
+            "trade_count": [10] * n,
+        }
+    )
+    return frame.drop(index=drop).reset_index(drop=True)
+
+
+def test_two_gaps_including_a_single_missing_bar_are_both_reported() -> None:
+    """Every earlier gap test used the fixture's one 1050-minute gap, so four
+    mutants survived: gaps under 10 minutes missed, only the first reported,
+    only the first marked, and the list rendered newest-first.
+
+    Rows 20 and 27-28 removed; decision at original row 35. By hand, the
+    21-bar window is original rows 11-19, 21-26, 29-34. The return 21/19 skips
+    one bar (5 minutes missing) and is 12 back from the newest; the return
+    29/26 skips two (10 minutes) and is 6 back.
+    """
+    bars = _holed(drop=[20, 27, 28])
+    now = bars["timestamp"].iloc[32]  # original row 35, after three rows dropped
+    assert now.strftime("%H:%M") == "16:25"
+    state = compact_state(bars, now, Position(), symbol="AAPL")
+    assert _gaps(state) == "-12:5m,-6:10m"  # oldest first, both present
+
+    values = recent(state)
+    assert values.count("|") == 2
+    first, second = (i for i, v in enumerate(values) if v == "|")
+    assert first == 0  # the gap sits under the oldest listed return (-12)
+    assert second - first - 1 == 6  # returns -12..-7, then the second gap at -6
+    assert len(values) - second - 1 == 6  # returns -6..-1
