@@ -8,18 +8,25 @@ Three properties matter more than the feature list, and each is enforced rather
 than documented:
 
 **Blind to the future.** `now` is the decision instant and the bar stamped `now`
-has not closed. Bars are sliced to `timestamp < now` *before* any rolling window
-is computed, never after — a rolling mean taken over the full frame and then
-sliced has already read tomorrow's prices into today's number, and nothing
-downstream would report an error.
+has not closed. Bars are sliced to `timestamp < now` before anything is computed.
+
+Note what that slice does and does not buy. A *trailing* `.rolling(n)` gives the
+same value at the last closed bar whether it is computed before or after the
+slice, so slice ordering alone proves nothing about trailing windows. The real
+hazard is any statistic that looks *forward* — a centred window, `.expanding()`
+over the full frame, a `bfill`, a session-wide normalisation — whose value at
+`now` moves as future bars arrive. `test_the_state_is_unchanged_as_the_frame_
+extends_into_the_future` is the test that catches that class; an earlier version
+of this docstring claimed the slice order was the protection, and was wrong.
 
 **Byte-stable.** The response cache is keyed on a hash of this string. Any
 instability — dict ordering, a raw float repr, a local-time render — turns every
 cache lookup into a miss and every replay into a fresh API bill.
 
-**Never blank.** A state full of `nan` is still a valid string: Jev would answer
-it, the policy would act on the answer, and the backtest would book the trade.
-Any non-finite feature raises instead.
+**Never blank, never out of range.** A state full of `nan` is still a valid
+string: Jev would answer it, the policy would act on the answer, and the
+backtest would book the trade. Every rendered number passes through `_finite`,
+and bounded features are checked against their bounds.
 
 The rolling features are copied from `trade-flow/src/services/feature_engine.py`
 (`vwap_deviation` at :143, `realized_volatility` at :197) so the numbers mean the
@@ -31,6 +38,7 @@ from __future__ import annotations
 import enum
 import math
 from dataclasses import dataclass
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -67,10 +75,22 @@ cut the bill is fewer calls or terser question criteria — not a shorter state.
 TOKEN_BUDGET = 600
 """Ceiling for the state alone, excluding QUESTION_OVERHEAD_TOKENS."""
 
-SESSION_OPEN_MINUTES = 13 * 60 + 30
-"""US regular-hours open in UTC minutes. The lake stores RTH bars from 13:30Z."""
+EXCHANGE_TZ = ZoneInfo("America/New_York")
+"""The session clock is local to the exchange, not to UTC.
 
+The US open is 09:30 New York, which is 13:30Z under daylight time and 14:30Z
+under standard time. An earlier version hardcoded 13:30Z and so reported every
+bar from November to March as an hour later in the session than it was.
+"""
+
+SESSION_OPEN_LOCAL_MINUTES = 9 * 60 + 30
 SESSION_LENGTH_MINUTES = 390
+
+EXTENDED_OPEN_LOCAL_MINUTES = 4 * 60
+EXTENDED_CLOSE_LOCAL_MINUTES = 20 * 60
+"""Pre-market opens 04:00 and after-hours closes 20:00 New York. A bar outside
+that band is not a trading bar; it is bad data or a timezone error, and
+rendering it would hand the model a nonsense clock."""
 
 
 class Side(enum.StrEnum):
@@ -87,10 +107,28 @@ class Position:
     entry_price: float | None = None
     entry_time: pd.Timestamp | None = None
 
+    def __post_init__(self) -> None:
+        """Refuse a non-flat position that cannot be marked.
+
+        An earlier version substituted the current price for a missing entry and
+        reported 0 bps — a fabricated position at exactly breakeven, which is
+        also the true answer for a real position sitting at its entry. Nothing
+        downstream could tell the two apart.
+        """
+        if self.side is Side.FLAT:
+            return
+        if self.entry_price is None:
+            raise ValueError(f"a {self.side.value} position needs an entry_price")
+        if not (math.isfinite(self.entry_price) and self.entry_price > 0):
+            raise ValueError(
+                f"entry_price={self.entry_price} is not a positive finite price"
+            )
+
     def unrealised_bps(self, price: float) -> float:
         """Mark-to-market in basis points. Positive is profit, for either side."""
-        if self.side is Side.FLAT or not self.entry_price:
+        if self.side is Side.FLAT:
             return 0.0
+        assert self.entry_price is not None  # guaranteed by __post_init__
         move = (price - self.entry_price) / self.entry_price
         return 1e4 * (move if self.side is Side.LONG else -move)
 
@@ -126,6 +164,17 @@ def _last(values: object) -> float:
     `np.asarray` makes the extraction uniform instead of scattering casts.
     """
     return float(np.asarray(values)[-1])
+
+
+def _render_recent(returns: pd.Series) -> str:
+    """Per-bar returns in basis points, oldest first, every value checked.
+
+    `f"{nan:+.0f}"` is the string `+nan`, so this line needs the same guard as
+    every other feature; it originally had none.
+    """
+    return " ".join(
+        f"{_finite('recent_bps', float(r)) * 1e4:+.0f}" for r in returns.astype(float)
+    )
 
 
 def _true_range(bars: pd.DataFrame) -> pd.Series:
@@ -166,7 +215,12 @@ def compact_state(
         InsufficientHistoryError: fewer than `MIN_BARS` bars closed before `now`.
         ValueError: any computed feature is non-finite.
     """
-    # Slice first. Every rolling window below is computed on closed bars only.
+    if not bars["timestamp"].is_monotonic_increasing:
+        raise ValueError(
+            "bars must be sorted ascending by timestamp; an unsorted frame "
+            "renders wrong returns under an unchanged header and bar count."
+        )
+
     closed = bars.loc[bars["timestamp"] < now]
     if len(closed) < MIN_BARS:
         raise InsufficientHistoryError(
@@ -202,13 +256,36 @@ def compact_state(
     volz = 0.0 if vol_std == 0 else _finite("volz", (_last(vol) - vol_mean) / vol_std)
 
     bar = closed.iloc[-1]
-    span = float(bar["high"]) - float(bar["low"])
-    range_pos = 0.5 if span == 0 else (last - float(bar["low"])) / span
+    high = _finite("high", float(bar["high"]))
+    low = _finite("low", float(bar["low"]))
+    if not low <= last <= high:
+        raise ValueError(
+            f"inconsistent last bar: low={low}, close={last}, high={high}. "
+            "A close outside its own range is bad data, and would otherwise "
+            "render a plausible-looking rangepos."
+        )
+    span = high - low
+    # A zero-range bar (a single print, a halt) has no position within its
+    # range. 0.5 is the stated reading of "undefined, not skewed", chosen here
+    # rather than inherited from a 0/0.
+    range_pos = 0.5 if span == 0 else (last - low) / span
+    if not 0.0 <= range_pos <= 1.0:
+        raise ValueError(
+            f"rangepos={range_pos:.3f} is outside [0, 1]: the last bar has "
+            f"high={high}, low={low}, close={last}, which cannot all be true."
+        )
 
     stamp = closed["timestamp"].iloc[-1]
-    minutes = stamp.hour * 60 + stamp.minute - SESSION_OPEN_MINUTES
+    local = stamp.tz_convert(EXCHANGE_TZ)
+    local_minutes = local.hour * 60 + local.minute
+    if not EXTENDED_OPEN_LOCAL_MINUTES <= local_minutes < EXTENDED_CLOSE_LOCAL_MINUTES:
+        raise ValueError(
+            f"last closed bar {stamp} is {local:%H:%M} New York, outside the "
+            "04:00-20:00 extended session: bad data or a timezone error."
+        )
+    minutes = local_minutes - SESSION_OPEN_LOCAL_MINUTES
 
-    recent = " ".join(f"{r * 1e4:+.0f}" for r in returns.iloc[-LOOKBACK:].astype(float))
+    recent = _render_recent(returns.iloc[-LOOKBACK:])
 
     lines = [
         f"{symbol} 5min last_closed={stamp:%Y-%m-%dT%H:%M}Z bars={len(closed)}",
@@ -222,9 +299,9 @@ def compact_state(
     if position.side is Side.FLAT:
         lines.append("position=flat")
     else:
-        entry = position.entry_price or last
+        assert position.entry_price is not None  # guaranteed by Position
         lines.append(
-            f"position={position.side.value} entry={entry:.2f} "
+            f"position={position.side.value} entry={position.entry_price:.2f} "
             f"unrealised={position.unrealised_bps(last):+.0f}bps"
         )
 
