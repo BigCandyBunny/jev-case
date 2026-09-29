@@ -59,10 +59,13 @@ arrive. Bars are stamped at their start, and a `now` between stamps is refused.
 The session clock is derived in New York time, so it is right in winter too, and stale data is
 labelled with `stale_min`.
 
-The rendered state is at most **292 estimated tokens**. That is the size of a worst case built from
-a stated bound on every field, and a test holds the budget to exactly that. The live API charged
-276 tokens for it. Jev's question definitions cost a further ~430 tokens per call, so a year of
-5-minute decisions on one symbol is about half a dollar.
+While every field is inside its stated bound, the rendered state is at most **292 estimated
+tokens**. That is the size of the widest state found by sweeping each field to its bound, drawing
+random states, and rendering 2.19M real decisions across the lake. It is checked, not proven. A
+value past a bound, such as a symbol longer than six characters, renders wider but never wrong. The
+live API charged 276 tokens for that widest state, and the largest real state was 254. Jev's
+question definitions cost a further ~430 tokens per call. At the reported $0.042 per million input
+tokens, a year of regular-hours 5-minute decisions on one symbol is about half a dollar.
 
 ## Setup
 

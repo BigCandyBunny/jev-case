@@ -25,15 +25,23 @@ that builds it.
 - [x] The backtest sprint's plan carries the price-basis requirement: refuse a non-`adjusted`
       snapshot and record the basis in the run output
 Review round 1 (adversary NO-GO on 3d710ab):
-- [x] `WORST_CASE` is the widest state its bounds allow: bounds stated as rendered widths, every
-      field bounded, `MAX_WINDOW_GAPS = 3` gaps all inside `recent_bps`; checked by drawing 3,000
-      states across the bounds
+- [x] `WORST_CASE` is the widest state *found* within its bounds, and says so rather than
+      claiming proof: bounds stated as rendered widths, every numeric field bounded,
+      `MAX_WINDOW_GAPS = 3` gaps all inside `recent_bps`; checked by a per-field sweep, 3,000
+      random states and 2.19M real decisions
 - [x] The spec and `compact_state` docstring no longer overclaim the budget
 - [x] `StateFeatures` validates every value it carries, so `render_state` cannot print a bad one
 - [x] Multi-gap paths are tested: a single missing bar, two gaps, oldest-first order, both marked
 - [x] `CHARS_PER_TOKEN` re-measured live on the new layout
 - [x] `window_gaps` and `recent_bps` carry legends the model can read
 - [x] `README.md` describes what exists today, and only that
+
+Review round 2 (adversary NO-GO on d8f7c5c):
+- [x] Negative zero is normalised in every numeric field, so no value renders as `-0`
+- [x] The budget claim is stated as checked, not proven, in the README, spec and docstrings
+- [x] The `last_closed` UTC check and the `entry_price` check each have a test that kills them
+- [x] The module docstring says which two fields are not checked: `symbol` and `session_min`
+- [x] The zero-volume VWAP failure and its handling are in the plan's backtest sprint
 
 - [ ] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/` or
       `tests/`
@@ -123,3 +131,22 @@ budget test; adversary GO.
 - 2026-09-29: Mutation result: **64 mutations, 0 unexpected**. That includes the four the review
   found surviving: a single missing bar, only the first gap reported, only the first marked, and
   newest-first order.
+- 2026-09-29: Round 2 NO-GO, and the same claim again. `WORST_CASE` was "the widest state its
+  bounds allow" for the second time, and it was false for the second time. `range_pos=-0.0`
+  passed `0.0 <= -0.0` and rendered `rangepos=-0.00`, which is 293 tokens against 292. The
+  pattern matters more than the instance: each version asserted a proof, and each review found
+  an edge. The claim now says what was checked (a per-field sweep, every gap placement, 3,000
+  random states, 2.19M real decisions) and gives up on proof. That is the part that kept failing.
+- 2026-09-29: Negative zero was wider than the review found. A short position at exactly its
+  entry price computes `-move` with `move == 0.0`, which is -0.0, and it rendered
+  `unrealised=-0bps`. That is a real `compact_state` path, not only a hand-built record. -0.0 and
+  +0.0 also render as different strings for the same market, so they would take two cache
+  entries. Every numeric field is now normalised with `x + 0.0`, which leaves NaN as NaN for the
+  finite check to catch.
+- 2026-09-29: The review scanned 2.19M real `compact_state` calls across all 144 symbols. It
+  sampled multi-gap windows, gaps at -20, after-hours bars, three `now` offsets and three
+  positions. Not one tripped the new `StateFeatures` validation, and the largest real state was
+  254 tokens. The only errors were the known CPB off-grid stamps and 1,455 zero-volume windows.
+  Those raise a generic `vwapdev is nan`, which is correct, because no VWAP exists. The
+  backtest sprint's plan now gives them a specific error and records them as `abstain`.
+- 2026-09-29: Mutation result: **69 mutations, 0 unexpected**.

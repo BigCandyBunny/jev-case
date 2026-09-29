@@ -25,9 +25,11 @@ cache lookup into a miss and every replay into a fresh API bill.
 
 **Never blank, never out of range.** A state full of `nan` is still a valid
 string: Jev would answer it, the policy would act on the answer, and the
-backtest would book the trade. `StateFeatures` checks every value it carries —
-finite, in range, gaps well-formed — so this holds for `render_state` called
-directly, not only through `compact_state`.
+backtest would book the trade. `StateFeatures` checks every numeric value it
+carries — finite, in range, gaps well-formed, negative zero normalised — so this
+holds for `render_state` called directly, not only through `compact_state`. Two
+fields are deliberately not checked: `symbol` (any caller string) and
+`session_min` (an int that is right by construction in `compact_state`).
 
 The rolling features are copied from `trade-flow/src/services/feature_engine.py`
 (`vwap_deviation` at :143, `realized_volatility` at :197) so the numbers mean the
@@ -473,8 +475,22 @@ class StateFeatures:
         this check a hand-built record rendered `atr14=inf%` and `window_gaps=5:-3m`
         without complaint. The checks mirror what `compact_state` guarantees, so a
         record it builds always passes.
+
+        Negative zero is normalised first. `0.0 <= -0.0` is true, so -0.0 passed
+        every range check and rendered as `rangepos=-0.00` (one character past
+        `WORST_CASE`) or a negative-looking `atr14=-0.000%`. It is also what a
+        short at its own entry price produces (`-move` with `move == 0.0`), and it
+        gives the same market two different cache keys. `x + 0.0` maps -0.0 to
+        +0.0 and leaves every other value, NaN included, unchanged.
         """
-        for name in ("ret1", "ret3", "ret12", "atr_pct", "rvol", "vwap_dev", "volz"):
+        floats = ("ret1", "ret3", "ret12", "atr_pct", "rvol", "vwap_dev", "volz")
+        for name in (*floats, "range_pos"):
+            object.__setattr__(self, name, float(getattr(self, name)) + 0.0)
+        object.__setattr__(self, "recent", tuple(float(r) + 0.0 for r in self.recent))
+        if self.unrealised_bps is not None:
+            object.__setattr__(self, "unrealised_bps", float(self.unrealised_bps) + 0.0)
+
+        for name in floats:
             _finite(name, getattr(self, name))
         _finite("range_pos", self.range_pos)
         if not 0.0 <= self.range_pos <= 1.0:
@@ -589,10 +605,12 @@ WORST_CASE = StateFeatures(
     entry_price=99999.99,  # "99999.99"
     unrealised_bps=-99999.4,  # "-99999"
 )
-"""The widest state the stated bounds allow; `TOKEN_BUDGET` is its size.
+"""The widest state found within the stated bounds; `TOKEN_BUDGET` is its size.
 
-`test_no_state_within_the_stated_bounds_renders_wider_than_the_budget` checks
-the claim by drawing thousands of states across these bounds. The first version
-of this record was not the worst case — two gaps could both sit inside
-`recent_bps`, and values under a bound rounded up to a wider string.
+Checked, not proven. A per-field sweep to each bound (both signs, 20,001 points
+each), every placement of three gaps, 3,000 random states across the bounds, and
+2.19M real decisions over all lake symbols (the largest real state: 254 tokens)
+found nothing wider. Two earlier versions claimed more than that and were wrong:
+the first let two gaps sit inside `recent_bps` and rounding widen a field; the
+second let -0.0 through as `rangepos=-0.00`, now normalised by `StateFeatures`.
 """

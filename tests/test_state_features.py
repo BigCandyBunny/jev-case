@@ -86,3 +86,67 @@ def test_an_open_position_needs_a_finite_pnl() -> None:
         _with(unrealised_bps=float("inf"))
     with pytest.raises(ValueError, match="unrealised"):
         _with(unrealised_bps=None)
+
+
+# --------------------------------------------------------------------------- #
+# Sprint 004, review round 2 (NO-GO on d8f7c5c).
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("field", "rendered"),
+    [
+        ("range_pos", "rangepos=0.00"),
+        ("atr_pct", "atr14=0.000%"),
+        ("rvol", "rvol20=0.0bps"),
+        ("volz", "volz20=+0.00"),
+        ("ret1", "ret1=+0.000%"),
+        ("vwap_dev", "vwapdev20=+0.000%"),
+    ],
+)
+def test_negative_zero_renders_as_zero(field: str, rendered: str) -> None:
+    """`0.0 <= -0.0` is true, so -0.0 passed every check and rendered
+    `rangepos=-0.00` — one character past the worst case — or a negative-looking
+    `atr14=-0.000%`. It also gives the same market two cache keys."""
+    state = render_state(_with(**{field: -0.0}))
+    assert rendered in state
+    assert "-0.0" not in state.split(rendered.split("=")[0], 1)[1].split()[0]
+
+
+def test_negative_zero_in_recent_renders_as_zero() -> None:
+    state = render_state(_with(recent=(-0.0,) * len(WORST_CASE.recent), window_gaps=()))
+    line = next(ln for ln in state.splitlines() if ln.startswith("recent_bps"))
+    assert line.split("]=", 1)[1].split() == ["+0"] * len(WORST_CASE.recent)
+
+
+def test_a_short_at_breakeven_renders_zero_not_minus_zero() -> None:
+    """The real path: `unrealised_bps` for a short negates the move, and -0.0
+    is what a short at its own entry price produces."""
+    from jevcase.state import Position
+
+    assert Position(Side.SHORT, 100.0).unrealised_bps(100.0) == 0.0  # value
+    state = render_state(
+        _with(unrealised_bps=Position(Side.SHORT, 100.0).unrealised_bps(100.0))
+    )
+    assert "unrealised=+0bps" in state
+
+
+def test_negative_zero_cannot_push_the_worst_case_over_budget() -> None:
+    from jevcase.state import TOKEN_BUDGET, estimate_tokens
+
+    assert estimate_tokens(render_state(_with(range_pos=-0.0))) <= TOKEN_BUDGET
+
+
+def test_a_non_utc_last_closed_is_refused() -> None:
+    """Removing this check left 163 tests green. Without it a hand-built record
+    rendered New York local time with a `Z` suffix."""
+    ny = WORST_CASE.last_closed.tz_convert("America/New_York")
+    with pytest.raises(ValueError, match="UTC"):
+        _with(last_closed=ny)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), 0.0, -1.0])
+def test_an_open_position_needs_a_positive_finite_entry(bad: float) -> None:
+    """Also left 163 tests green when removed; `entry=nan` rendered."""
+    with pytest.raises(ValueError, match="entry_price"):
+        _with(entry_price=bad)
