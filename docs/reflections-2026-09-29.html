@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>jev-case — Reflections on four questions</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --fg: #1d1d1b; --muted: #5d5b55; --rule: #dedbd3;
+    --accent: #1f5f8b; --panel: #f1eee7; --good: #2f6b3a; --warn: #8a5a12;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --fg: #e8e6e0; --muted: #a09d95; --rule: #34332f;
+      --accent: #7fb3d9; --panel: #1f1f1c; --good: #8cc79a; --warn: #e0b36a;
+      color-scheme: dark;
+    }
+  }
+  body { background: var(--bg); color: var(--fg); margin: 0;
+         font: 16px/1.6 Charter, "Iowan Old Style", Georgia, serif; }
+  main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  header { border-bottom: 1px solid var(--rule); margin-bottom: 2rem; }
+  h1 { font-size: 1.8rem; line-height: 1.2; margin: 0 0 .4rem; }
+  .meta { color: var(--muted); font-size: .92rem; margin: 0 0 1.2rem; }
+  h2 { font-size: 1.3rem; margin: 2.6rem 0 .8rem; }
+  h2 .n { color: var(--accent); margin-right: .35rem; }
+  p, li { margin: .55rem 0; }
+  strong { font-weight: 650; }
+  code { font: .88em/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+         background: var(--panel); padding: .08rem .3rem; border-radius: 3px; }
+  .lede { font-size: 1.05rem; }
+  .callout { background: var(--panel); border-left: 3px solid var(--accent);
+             padding: .8rem 1rem; margin: 1.2rem 0; border-radius: 0 4px 4px 0; }
+  .prov { color: var(--muted); font-size: .88rem; }
+  .table-wrap { overflow-x: auto; margin: 1rem 0; }
+  table { border-collapse: collapse; width: 100%; font-size: .93rem; }
+  th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--rule);
+           vertical-align: top; }
+  th { font-weight: 650; color: var(--muted); font-size: .85rem; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .hi { color: var(--good); font-weight: 650; }
+  .label { display: inline-block; font-size: .72rem; letter-spacing: .04em;
+           text-transform: uppercase; padding: .05rem .4rem; border-radius: 3px;
+           border: 1px solid var(--rule); color: var(--muted); margin-left: .3rem; }
+  ol.next li { margin: .7rem 0; }
+  footer { margin-top: 3rem; border-top: 1px solid var(--rule); padding-top: 1rem;
+           color: var(--muted); font-size: .88rem; }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>Reflections on four questions</h1>
+  <p class="meta">jev-case, 2026-09-29, after sprint 005 (the Jev client) merged.
+  Questions from Leif Naess; answers by Claude (Opus 5.5).</p>
+</header>
+
+<p class="lede">The data behind question 4 changed the framing of the other three, so it comes first.
+Each measured number below names the script that reproduces it, or the spec log that records it.
+That is the practice this project settled on after five review rounds found claims written ahead
+of their evidence. (An earlier version of this page said "every number is labelled"; a review
+found five that were not. They are now.)</p>
+
+<h2><span class="n">4</span>Is 5-minute resolution overly optimistic?</h2>
+
+<p><strong>No. The resolution is not the problem; the prediction target is.</strong></p>
+
+<p>Each row pairs one interval's move with the next interval's move. Intervals don't overlap and
+stay within one session. Data: 2025-01 to 2026-09 from the trade-flow lake. "Big" means larger
+than the median absolute move.</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th></th><th>Direction:<br>corr(prev, next)</th><th>Size of move:<br>corr(|prev|, |next|)</th>
+        <th>P(next move is big)<br>after a big / small one</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>AAPL 15 min</td><td class="num">+0.007</td><td class="num hi">+0.325</td><td class="num">55.3% / 44.7%</td></tr>
+    <tr><td>AAPL 30 min</td><td class="num">−0.002</td><td class="num hi">+0.266</td><td class="num">54.6% / 45.3%</td></tr>
+    <tr><td>TRMD 15 min</td><td class="num">−0.026</td><td class="num hi">+0.238</td><td class="num">54.9% / 45.1%</td></tr>
+    <tr><td>TRMD 30 min</td><td class="num">+0.005</td><td class="num hi">+0.208</td><td class="num">55.3% / 44.6%</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="prov">Measured 2026-09-29 with inline commands in the session. The committed
+<code>scripts/signal_check.py</code> (Part A) now reproduces every number in this section, with the
+same computation, digit for digit.</p>
+
+<ul>
+  <li><strong>The market has no memory of direction at 15, 30 or 60 minutes.</strong> AAPL's
+    P(up) was 49.7–50.2% at all three horizons. A perfectly calibrated Jev would answer
+    <code>up</code> ≈ 0.5 every time, and the reliability diagram would collapse to a single
+    point. <span class="label">measured</span> P(up) comes from overlapping same-session
+    intervals, as <code>signal_check.py</code> Part A computes it. Direction correlation at 60
+    minutes: AAPL +0.005, TRMD −0.020. The showcase would "pass" while proving nothing. <span class="label">caveat</span>
+    Only the momentum predictor was measured. Jev sees more fields, but the textbook expectation
+    for liquid names at these horizons is no directional edge.</li>
+  <li><strong>The size of a move is strongly predictable</strong> (correlation 0.21–0.33). That
+    is where calibration becomes a genuine test.</li>
+  <li><strong>Longer bars don't add signal, and they cost samples.</strong> Independent samples
+    fall from about 6,000 a year at 15 minutes to about 1,100 at 60 (<code>signal_check.py</code>:
+    6,000 and 1,124). They do reduce ties on thin names: TRMD's tie rate falls from 7.7% at 15
+    minutes to 4.0% at 60, on overlapping intervals. <span class="label">measured</span></li>
+  <li><strong>Overlap.</strong> A decision every 5 minutes with a 15-minute horizon shares its
+    outcome window with its neighbours. The calibration sprint must count effective samples,
+    which are about a third of the decisions.</li>
+</ul>
+
+<div class="callout"><strong>Recommendation, adopted as sprint 006:</strong> keep the 5-minute data
+and add a <code>big_move</code> question next to <code>up</code>. <code>up</code> becomes the
+negative control. A well-behaved Jev should stay flat near 0.5 on <code>up</code> and spread out on
+<code>big_move</code>. The pair demonstrates calibration far better than either question alone.</div>
+
+<h2><span class="n">1</span>LLM vs Jev: why was this hard, and how can you help?</h2>
+
+<p>Jev did its job: every number it returned was well-formed. The difficulties were mine, of
+two kinds.</p>
+
+<ul>
+  <li><strong>Specification.</strong> I wrote questions in prose ("will the move continue")
+    without an executable outcome. Where <code>ret3</code> is exactly zero,
+    <code>continuation</code> had no answer: that is 5.9% of lake bars, measured by a spec 005
+    reviewer. Yet Jev returns a number for any question it is asked. <em>A typed answer looks
+    precise even when the question isn't.</em> And until the measurement above, I had
+    not checked whether the target carried any signal at all.</li>
+  <li><strong>Provenance.</strong> I produce a fluent assertion at the same cost whether I
+    measured it or inferred it, and nothing inside me flags the difference. Sprint 005's five
+    review rounds were almost entirely that. In fairness to Opus 5, most of those errors were
+    mine: a rounding model labelled "measured, not assumed" that had only been reasoned, and a
+    reviewer's "1,869 measured" accepted without checking. The earlier verbosity added surface
+    area, but the root cause is the same.</li>
+</ul>
+
+<p><strong>How you can help</strong></p>
+<ul>
+  <li><strong>Pose each question as an outcome function before any wording:</strong>
+    <code>outcome(bars, now) -&gt; bool | None</code>, with two or three worked examples that
+    include the edges (a tie, a missing bar, a zero). The Jev wording is then written from the
+    function, and a test binds the two. <code>continuation</code> would have failed on its first
+    edge example: ret3 = 0 → ?</li>
+  <li><strong>Ask for a signal check before building on a target</strong>, like the table above.
+    It took two minutes and would have saved most of a sprint.</li>
+  <li><strong>Require a provenance table in every spec from day one</strong>, so "measured or
+    derived?" is an acceptance criterion rather than something a reviewer discovers.</li>
+</ul>
+
+<h2><span class="n">2</span>Numerical precision: what beyond double precision?</h2>
+
+<p><strong>None of this project's numerical bugs came from double precision being too
+coarse.</strong></p>
+
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Bug</th><th>What it actually was</th></tr></thead>
+  <tbody>
+    <tr><td><code>-0.0</code> rendering as <code>-0.00</code></td><td>An IEEE sign convention, not precision</td></tr>
+    <tr><td><code>1.0 + 1e-17 == 1.0</code> in a test</td><td>My test-design error</td></tr>
+    <tr><td>A −1.1e-16 probability residue</td><td>The API's own floating-point subtraction (measured: 1 − 0.33 − 0.33 − 0.34; the spec 005 log)</td></tr>
+    <tr><td>Probabilities off by 0.01</td><td>2 dp quantisation: an error of 0.005, about 10¹³ times float error (derived: 0.005 against the worst possible float residue over 2 dp splits, 2.22e-16, enumerated in the spec 005 log)</td></tr>
+    <tr><td>A worst case that wasn't the worst</td><td>Rounding at format boundaries: a search problem</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>More precision (mpmath, float128, Julia's BigFloat) would have fixed none of them. What would
+help:</p>
+<ol>
+  <li><strong>Property-based testing (Hypothesis).</strong> By default it generates −0.0, NaN,
+    ±inf, subnormals and nearest-float neighbours, and it shrinks any failure to a minimal case.
+    I expect it would have caught −0.0, the dead <code>1.0 + 1e-17</code> test and the
+    worst-case rounding edge before any reviewer did. <span class="label">reasoned</span> This is
+    the biggest single gain.</li>
+  <li><strong>Exact decimal arithmetic where the API's values are decimal.</strong> The API
+    reports probabilities at 2 dp. Checking "sums to 1 within rounding" in <code>Decimal</code>
+    makes the check exact, instead of a float tolerance padded against accumulation error.</li>
+  <li><strong>Exhaustive enumeration for small finite domains.</strong> A reviewer enumerated all
+    5,151 two-decimal three-way splits to bound a residue (the spec 005 log records it). Do that instead of a tolerance
+    justified by argument.</li>
+</ol>
+
+<h2><span class="n">3</span>Would another language, such as Julia with a symbolic library, help?</h2>
+
+<p><strong>Stay with Python.</strong></p>
+<ul>
+  <li><strong>Wrong bottleneck.</strong> The problems were specification and verification, not
+    expressiveness or speed. Julia has the same IEEE semantics: −0.0 exists, and
+    <code>1.0 + 1e-17 == 1.0</code>.</li>
+  <li><strong>No SDK.</strong> TypeSafe ships Python and JavaScript SDKs only. In Julia we would
+    write and maintain the HTTP client ourselves, and the SDK already turned out to check very
+    little.</li>
+  <li><strong>Integration.</strong> The target is trade-flow, and its lake contract is Python and
+    pandas.</li>
+  <li><strong>Symbolics would buy little.</strong> It would have derived two tolerance formulas.</li>
+</ul>
+<p>Your Prolog instinct is right about one thing: <strong>declarative specification</strong>.
+That can be brought into Python. Hypothesis properties are declarative invariants. Validation
+already works that way. <code>z3-solver</code> offers Prolog-style constraint solving if a bound
+ever needs proving.</p>
+
+<h2>Next steps, approved and under way</h2>
+<ol class="next">
+  <li><strong>Sprint 006:</strong> add <code>big_move</code> next to <code>up</code>. Outcome
+    functions come first, then a signal check, then the wording. A test binds the wording to the
+    function, and the fixtures are re-recorded.</li>
+  <li><strong>Adopt Hypothesis, and exact decimal checks where the API's values are decimal</strong>,
+    starting in that sprint.</li>
+  <li><strong>Add a provenance table to <code>specs/TEMPLATE.md</code></strong> in this repo.</li>
+</ol>
+
+<footer>jev-case · docs/reflections-2026-09-29.html · written after PR #5 merged</footer>
+</main>
+</body>
+</html>

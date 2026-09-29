@@ -74,8 +74,8 @@ numbers tokenize far worse than prose; the prose rule of four would under-count
 by 2.5x. Measurements: specs 002 and 004 logs.
 """
 
-QUESTION_OVERHEAD_TOKENS = 1869
-"""Input tokens the four question definitions add to every call.
+QUESTION_OVERHEAD_TOKENS = 2274
+"""Input tokens the five question definitions add to every call.
 
 Larger than the state, because each question carries the state guide (Jev
 answers them in parallel). To cut cost, make fewer calls or shorten the guide;

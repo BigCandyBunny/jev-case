@@ -19,8 +19,8 @@ equity curve can happen by accident. Accidental calibration cannot.
 
 | | |
 |---|---|
-| Built | Bar snapshots from the trade-flow lake; the state Jev reads; the Jev client, with typed questions, validation, a response cache and a heuristic stand-in |
-| Next | Policy and backtest (spec 006), calibration report (007), and a full run (008) |
+| Built | Bar snapshots from the trade-flow lake; the state Jev reads; the Jev client, with typed questions, validation, a response cache and a heuristic stand-in; outcome functions and a signal check |
+| Next | Policy and backtest (spec 007), calibration report (008), and a full run (009) |
 
 `specs/` is the source of truth for progress, and `docs/plans/jev-case-plan.md` is the approved
 plan.
@@ -68,24 +68,40 @@ live API charged 276 tokens for that widest state, and the largest real state wa
 
 ## Asking Jev
 
-Each decision is one API call that answers four typed questions:
+Each decision is one API call that answers five typed questions:
 
 | Question | Type | What it asks |
 |---|---|---|
 | `regime` | Choice | trend up, trend down, or chop |
 | `direction` | Choice | long, short, or flat |
 | `up` | Noul | the probability that the close 15 minutes on is higher |
+| `big_move` | Noul | the probability that the price moves more than 1.5 × `rvol20` in those 15 minutes, either way |
 | `vol_stress` | Score | stress, from 0 (calm) to 4 (extreme) |
 
-`up` is the one the calibration report will score. It is defined for every state: is the close of
-the bar ending 15 minutes after the decision strictly higher than the newest close in the state? A
-tie is no. The market can't always answer it. The outcome is undefined when that bar doesn't exist:
-near the close (for regular-hours bars, the decisions at 15:50 and 15:55, about 2.6% of a day) or
-where a bar is missing. The report excludes those decisions and says how many.
+The calibration report will score `up` and `big_move`. Each is defined first as code, in
+`src/jevcase/outcomes.py`, and the wording Jev sees is written from that code. A test fails if the
+threshold Jev is told drifts from the one the outcome uses. Both compare the close 15 minutes after
+the decision with the newest close in the state. A tie is not up and not a big move.
 
-An earlier version asked whether the move in the direction of `ret3` would continue. That has no
-answer when `ret3` is exactly zero, which is 5.9% of all bars in the lake, and 25% for some
-symbols. So it was replaced.
+The market doesn't always answer. Near the close, where a bar is missing, or at a session open,
+there is no outcome. At the open the newest close is yesterday's, so the question would measure
+the overnight gap. Those decisions are excluded and counted. On a full 78-bar regular session that is 3 decisions:
+the 09:30 open, and 15:50 and 15:55. Measured over AAPL 2025–26, half-days included, it comes to
+3.9%.
+
+**Why two questions.** Before any wording was written, `scripts/signal_check.py` measured each
+event on AAPL for 2025–26. It takes one decision per 15-minute window, and does so at all three
+sampling offsets, so every clock time is covered:
+- **`up` is the negative control.** Direction has no memory at this horizon. Across session
+  segment, volume and recent move size, the largest gap between groups was 2 to 4 points at each
+  offset. A calibrated Jev should stay near 0.5.
+- **`big_move` has signal.** Midday its rate is 28–29%; in the last hour it is 38–45%, depending
+  on the offset. Between low and high volume z it runs from 25–27% to 39–40%. This is where
+  calibration is a real test.
+
+An earlier question asked whether the move in the direction of `ret3` would continue. It had no
+answer when `ret3` is exactly zero, which happens in 5.9% of all bars in the lake and 25% for some
+symbols. It was replaced.
 
 ```python
 from pathlib import Path
@@ -119,16 +135,16 @@ So do three rules the API's own schema defines but never checks:
 - a score that isn't the probability-weighted mean of its levels;
 - a legend that isn't the criteria that were asked. A reversed legend would silently invert the
   score's meaning. An API or network error propagates rather than becoming a
-neutral answer. `HeuristicModel` answers the same four questions deterministically from the numbers,
+neutral answer. `HeuristicModel` answers the same five questions deterministically from the numbers,
 with no network.
 
 Measured on `jev-1.13.0`:
-- **A call takes about 260 ms (230 to 292 ms over four calls) and about 2,050 input tokens.** Most of the tokens are the question
-  definitions, 1,869 of them. Each definition carries a guide to reading every field of the state,
-  because Jev answers the questions in parallel, so none can rely on another. At the reported
-  $0.042 per million input tokens, a year of regular-hours 5-minute decisions on one symbol costs
-  about $1.70 in input tokens. Each call also returns about 110 output tokens; their price is
-  unverified.
+- **A call takes about 230 ms (222 to 272 ms over four calls) and about 2,450 input tokens.**
+  Most of the tokens are the question definitions, 2,274 of them. Each definition carries a guide
+  to reading every field of the state, because Jev answers the questions in parallel, so none can
+  rely on another. At the reported $0.042 per million input tokens, a year of regular-hours
+  5-minute decisions on one symbol costs about $2.00 in input tokens. Each call also returns 127
+  output tokens; their price is unverified.
 - **Jev is not deterministic.** Identical calls return slightly different answers. On one state,
   three calls gave the yes/no probability as 0.42, 0.42 and 0.43. The cache freezes one sample per
   state, so a replayed run is reproducible and any result from it is one draw.
@@ -151,7 +167,9 @@ live response bodies (`tests/fixtures/jev_response_*.json`), stored and served e
 sent them. `make live` makes one real call to check that a live answer still passes every check.
 After changing a question or the state layout, re-record with
 `uv run python scripts/record_jev_fixtures.py`. The tests fail until you do.
-`uv run python scripts/measure_jev_cost.py` re-measures the token and latency figures above.
+`uv run python scripts/measure_jev_cost.py` re-measures the token and latency figures above, and
+`uv run python scripts/signal_check.py` re-measures the signal figures. It needs the AAPL and TRMD
+snapshots for 2025-01-01 to 2026-09-02.
 
 ## Getting bars
 
@@ -177,7 +195,8 @@ The export has three safeguards:
 src/jevcase/bars.py      load a snapshot under a strict column, timezone and window contract
 src/jevcase/snapshot.py  export a lake window to data/snapshot/
 src/jevcase/state.py     compact a bar window into the state Jev reads
-src/jevcase/questions.py the four typed questions, and the guide to reading the state
+src/jevcase/questions.py the five typed questions, and the guide to reading the state
+src/jevcase/outcomes.py  what the market answered: up and big_move, as code
 src/jevcase/decide.py    the Jev client, validation, response cache and heuristic stand-in
 scripts/                 thin CLIs over the modules above
 tests/                   the guards: look-ahead, validation, numerics, mutation-tested

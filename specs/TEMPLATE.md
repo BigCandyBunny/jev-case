@@ -32,6 +32,17 @@ minimum needed to start; details evolve in the log below.>
 
 <How to prove the outcome end-to-end: tests to run, commands, what to observe.>
 
+## Provenance
+
+<!-- Every number this spec, its code or its docs state as fact gets a row. Status is one of:
+     measured (give the command or script that reproduces it), derived (give the arithmetic and
+     the measured inputs), reported (a third-party figure, not checked), or unverified.
+     Docstrings state rules; the numbers behind them live here. Added after spec 005, where
+     every late review blocker was a number written ahead of its evidence. -->
+
+| Number | Status | Source |
+|---|---|---|
+
 ## Decisions & learnings (living log)
 
 <!-- Append a dated entry whenever reality contradicts the plan or a decision is made.

@@ -1,9 +1,11 @@
-"""The four typed questions Jev answers about every state.
+"""The five typed questions Jev answers about every state.
 
 This module is data. The wording is a design decision in its own right: the
-calibration sprint will score `up` against what the market did next, so that
-question has to be one whose answer can be checked exactly. It is phrased as a
-rule, not a mood.
+calibration sprint will score `up` and `big_move` against what the market did
+next, so each is defined first as an outcome function in `jevcase.outcomes` and
+worded from it. `up` is the negative control: direction has no signal at this
+horizon. `big_move` is where calibration is a real test: the size of a move
+does have signal (spec 006 log).
 
 `up` replaced `continuation` ("will the move in the direction of ret3 continue")
 after review. ret3 is exactly zero in 5.9% of all lake bars (25% for MFA and
@@ -24,6 +26,8 @@ import json
 from collections.abc import Mapping
 
 from typesafe_sdk import Choice, Noul, NoulCriteria, Score
+
+from jevcase.outcomes import BIG_MOVE_K
 
 STATE_GUIDE = (
     "The state describes one US stock on 5-minute bars, as of a decision instant. "
@@ -73,11 +77,9 @@ QUESTIONS: Mapping[str, Choice | Noul | Score] = {
             "flat": "Neither side has an edge worth the cost of trading.",
         },
     ),
-    # Scored exactly by the calibration sprint. The outcome is the close of the
-    # bar that starts 10 minutes after the decision instant (so closes 15 minutes
-    # after it) against the newest close in the state. Strictly higher is yes; a
-    # tie is no. When that bar does not exist (the market is closed, or a bar is
-    # missing) the outcome is undefined: the report excludes and counts it.
+    # Scored by `jevcase.outcomes.up_outcome`, which is the definition. It says
+    # which two closes are compared, that a tie is no, and when there is no
+    # outcome (near the close, a missing bar, or a stale state).
     "up": Noul(
         instructions=[
             STATE_GUIDE,
@@ -90,6 +92,21 @@ QUESTIONS: Mapping[str, Choice | Noul | Score] = {
             "than the newest close in the state.",
             false="The close 15 minutes after the decision is equal to or lower "
             "than the newest close in the state.",
+        ),
+    ),
+    # Scored by `jevcase.outcomes.big_move_outcome`. The threshold in the wording
+    # is built from the same BIG_MOVE_K the outcome uses, so the two cannot drift.
+    "big_move": Noul(
+        instructions=[
+            STATE_GUIDE,
+            f"Will the price move, up or down, by more than {BIG_MOVE_K:g} times "
+            "rvol20 over the 15 minutes after the decision instant? Compare the "
+            "close of the bar ending 15 minutes after the decision with the "
+            "newest close in the state, as an absolute change in basis points.",
+        ],
+        criteria=NoulCriteria(
+            true=f"The absolute change is more than {BIG_MOVE_K:g} times rvol20.",
+            false=f"The absolute change is {BIG_MOVE_K:g} times rvol20 or less.",
         ),
     ),
     "vol_stress": Score(

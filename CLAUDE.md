@@ -17,7 +17,9 @@ The house rules above are imported, never pasted. Everything below is specific t
 
 One question answered with evidence: do Jev's typed probabilities mean anything on real bars?
 The pipeline is snapshot → state → one parallel Jev call → policy → backtest → calibration report.
-The **calibration report** (Brier score, reliability diagram on the `up` Noul) is the payload. A flattering equity curve can happen by accident; accidental calibration cannot.
+The **calibration report** (Brier score and reliability diagram on the `up` and `big_move`
+Nouls) is the payload. `up` is the negative control, because direction has no signal at this
+horizon. `big_move` is the real test (spec 006 signal check). A flattering equity curve can happen by accident; accidental calibration cannot.
 
 The plan is `docs/plans/jev-case-plan.md`. Sprint state is `/sprint status`, not this file.
 
@@ -38,8 +40,8 @@ The plan is `docs/plans/jev-case-plan.md`. Sprint state is `/sprint status`, not
 - `Score` returns a **continuous** value against a **zero-indexed** legend. Indexing the legend
   with it is an off-by-one that looks plausible in a report.
 - `Noul` returns only `noul` — **no confidence field**.
-- Question definitions cost **1,869 input tokens per call** (spec 005), about ten times a typical
-  state (188 for a gap state). Each of the four carries the state guide, because Jev
+- Question definitions cost **2,274 input tokens per call** for the five questions (spec 006),
+  about twelve times a typical state (188 for a gap state). Each of the five carries the state guide, because Jev
   answers them in parallel. The cost lever is fewer calls or a terser guide, not a shorter state.
   Three terse questions without the guide cost 430 (spec 002).
 - **Numbers live in spec logs, labelled measured or derived. Docstrings state rules.** Every
@@ -69,4 +71,10 @@ number passes through a finite guard; every input the features read is validated
   `.claude/guard.toml`. The hook only proves a review ran this session; re-run it after any edit
   made in response to one.
 - **Mutation-check any guard you add** (`house/verification.md` §2). Name an input that fires it.
+- **A new question starts as an outcome function, not wording** (spec 006). Write
+  `outcome(bars, now) -> bool | None` with worked edge cases, run a signal check on that exact
+  function, and only then write the wording, bound to the function by a test. A question with
+  no signal makes calibration pass while proving nothing.
+- **Property tests (Hypothesis) for anything numeric.** State the boundaries as explicit
+  `@example`s: a random draw almost never lands exactly on one.
 - Commits carry `--trailer "Reported-by: Leif Naess"`, per `house/git.md`.

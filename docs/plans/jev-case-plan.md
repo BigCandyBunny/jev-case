@@ -1,8 +1,13 @@
 > **Approved 2026-09-29.** Copied from the planning session into the repo, where deliverables belong.
-> Sprint numbers below are the plan's original ones. The specs use NNN numbering and two unplanned
-> sprints were inserted, so: plan Sprint 0-2 = specs 000-002; **spec 003 = review fixes and
-> spec 004 = state disclosure (both unplanned)**; plan Sprint 3-6 = specs 005-008. `/sprint status`
-> is the source of truth for sprint state.
+> Sprint numbers below are the plan's original ones. The specs use NNN numbering and three unplanned
+> sprints were inserted, so the mapping is:
+> - plan Sprints 0-2 = specs 000-002;
+> - **spec 003 = review fixes, spec 004 = state disclosure** (both unplanned);
+> - plan Sprint 3 = spec 005;
+> - **spec 006 = big move** (unplanned);
+> - plan Sprints 4-6 = specs 007-009.
+>
+> `/sprint status` is the source of truth for sprint state.
 
 # jev-case — a standalone Jev showcase on trade-flow 5-min bars
 
@@ -132,7 +137,8 @@ range, minutes into the session, and current position/unrealised P&L.
 `src/jevcase/decide.py`:
 
 - `DecisionModel` Protocol → `decide(state: str) -> Decision`.
-- `JevModel` — **one** `system_one` call carrying four questions answered in parallel:
+- `JevModel` — **one** `system_one` call carrying four questions answered in parallel (five
+  from spec 006, which added `big_move`):
   `regime` Choice{trend_up, trend_down, chop} · `direction` Choice{long, short, flat} ·
   `continuation` Noul("will the next 15 minutes extend the current move?", with explicit
   `NoulCriteria`) · `vol_stress` Score 1–5.
@@ -193,15 +199,18 @@ Red tests first:
 
 ### Sprint 5 — Calibration + report (TDD + deliverable)
 
-- `src/jevcase/calibration.py` — Brier score and reliability bins for the `up` Noul
-  against the realized 15-minute outcome. **This is the scientific payload**: it answers
+- `src/jevcase/calibration.py` — Brier score and reliability bins for the `up` and `big_move`
+  Nouls against their outcomes, from `jevcase.outcomes` (spec 006). `up` is the negative
+  control. Direction has no signal at this horizon, so a calibrated Jev stays near 0.5.
+  `big_move` is the real test. The spec 006 signal check measured its rate at 28–29% midday and
+  38–45% in the last hour, across three sampling offsets. **This is the scientific payload**: it answers
   whether the stated probabilities mean anything, which is the one claim an LLM returning JSON
   cannot make.
-  - **Outcome, fixed in spec 005:** compare the close of the bar stamped `now + 10min`, which
-    closes at `now + 15min`, with the newest close in the state. Strictly higher is 1; equal or
-    lower is 0. The outcome is **undefined when that bar does not exist**, because the market
-    closed within 15 minutes or a bar is missing. Such decisions are excluded, and the report
-    states how many.
+  - **Outcomes are code, not prose:** `up_outcome` and `big_move_outcome` in
+    `src/jevcase/outcomes.py` (spec 006). Each compares the close of the bar stamped
+    `now - 5min` with that of the bar stamped `now + 10min`. They return None, meaning no
+    answer, when either bar is missing: near the close, where a bar is missing, or in a stale
+    state. Such decisions are excluded, and the report states how many.
   - **One draw.** Jev is not deterministic, so the report must present its result as one draw
     from the cache.
   - **Assert one model version per run** (from spec 005 review). The cache is keyed on the route
