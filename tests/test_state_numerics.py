@@ -141,6 +141,27 @@ def test_true_range_uses_the_gap_to_the_previous_close() -> None:
     assert tr[2] == pytest.approx(7.5)  # gap down: prev_close - low = 105.5 - 98
 
 
+def test_true_range_propagates_nan_instead_of_absorbing_it() -> None:
+    """`np.nanmax` once turned a NaN high on any bar into a believable number.
+
+    `_validate_window` now refuses a NaN before true range sees it, so the
+    rendered state no longer depends on this. It is tested directly because the
+    docstring promises it, and a promise nothing checks is decoration.
+    """
+    from jevcase.state import _true_range
+
+    frame = pd.DataFrame(
+        {
+            "high": [101.0, float("nan"), 103.0],
+            "low": [99.0, 100.0, 98.0],
+            "close": [100.0, 100.5, 99.0],
+        }
+    )
+    tr = _true_range(frame).to_numpy()
+    assert tr[0] == pytest.approx(2.0)
+    assert np.isnan(tr[1])
+
+
 def test_rvol_is_the_std_of_log_returns_not_simple_returns(
     bars: pd.DataFrame, rendered: str
 ) -> None:
@@ -225,3 +246,114 @@ def test_unrealised_pnl_is_the_actual_move_in_bps(bars: pd.DataFrame) -> None:
     state = compact_state(b, now, Position(Side.LONG, entry, now), symbol="AAPL")
     expected = 1e4 * (last - entry) / entry
     assert field(state, "unrealised") == pytest.approx(expected, abs=1.0)
+
+
+# --------------------------------------------------------------------------- #
+# Round 2 of the review (NO-GO on 3c5788e). Each test was written red.
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("minutes", [1, 4])
+def test_a_now_between_bar_stamps_is_refused(bars: pd.DataFrame, minutes: int) -> None:
+    """Bars are stamped at their START: the bar stamped T closes at T+5.
+
+    `now = ts[60] + 1min` used to admit bar 60 — stamped before `now`, but not
+    closing until four minutes after it. The header read `bars=61` and the state
+    carried a close from the future.
+    """
+    now = bars["timestamp"].iloc[BAR] + pd.Timedelta(minutes=minutes)
+    with pytest.raises(ValueError, match="grid"):
+        compact_state(bars, now, Position(), symbol="AAPL")
+
+
+def _corrupt(bars: pd.DataFrame, column: str, value: float) -> pd.DataFrame:
+    """Corrupt bar 55 — inside every rolling window at BAR=60, not the last bar."""
+    out = bars.copy()
+    out.loc[55, column] = value
+    return out
+
+
+@pytest.mark.parametrize(
+    ("column", "factor"),
+    [
+        ("high", float("nan")),
+        ("low", float("nan")),
+        ("open", float("nan")),
+        ("close", float("nan")),
+        ("volume", float("nan")),
+        ("volume", -1.0),
+    ],
+)
+def test_a_corrupt_bar_inside_the_window_is_refused(
+    bars: pd.DataFrame, column: str, factor: float
+) -> None:
+    """Only the last bar was checked, so a corrupt interior bar became a
+    believable ATR, VWAP deviation or volume z-score with no error at all."""
+    base = float(bars.loc[55, "close" if column == "high" else column])
+    value = factor if np.isnan(factor) else base * factor
+    if column == "volume" and factor == -1.0:
+        value = -5e5
+    now = bars["timestamp"].iloc[BAR]
+    with pytest.raises(ValueError):
+        compact_state(_corrupt(bars, column, value), now, Position(), symbol="AAPL")
+
+
+def test_a_structurally_valid_spike_is_not_refused(bars: pd.DataFrame) -> None:
+    """Validation is structural, not an outlier filter — and must stay that way.
+
+    A high of 1.5x close satisfies every OHLC invariant, so nothing here refuses
+    it; the review showed it renders ATR 3.726% against 0.156% clean. A range
+    bound would catch it, but no safe bound exists: measured 2026-09-29, a real
+    5-minute bar in the lake reached a **59.5%** range (MFA, 2020-03-24), and 50
+    symbols have bars over 10%. A bound tight enough to catch this spike would
+    refuse genuine March 2020 data. This test pins that decision, so an outlier
+    filter is added deliberately or not at all.
+    """
+    spiked = _corrupt(bars, "high", float(bars.loc[55, "close"]) * 1.5)
+    assert compact_state(spiked, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+def test_a_high_low_swap_inside_the_window_is_refused(bars: pd.DataFrame) -> None:
+    out = bars.copy()
+    out.loc[55, ["high", "low"]] = [bars.loc[55, "low"], bars.loc[55, "high"]]
+    with pytest.raises(ValueError, match="inconsistent"):
+        compact_state(out, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+def test_an_off_grid_bar_inside_the_window_is_refused(bars: pd.DataFrame) -> None:
+    """The lake holds exactly two off-grid stamps in 29.6M bars (CPB,
+    2024-06-10 19:37:31Z). A backtest crossing one must raise, not treat a
+    stray print as a 5-minute bar."""
+    out = bars.copy()
+    out.loc[55, "timestamp"] = bars.loc[55, "timestamp"] + pd.Timedelta(seconds=151)
+    with pytest.raises(ValueError, match="grid"):
+        compact_state(out, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+def test_a_bar_outside_the_validated_window_does_not_block_the_state(
+    bars: pd.DataFrame,
+) -> None:
+    """Validation covers what the features read, not all history. A defect far
+    back must not halt every later decision in a backtest."""
+    out = _corrupt(bars, "high", float("nan"))
+    out.loc[55, "high"] = bars.loc[55, "high"]  # restore 55
+    out.loc[5, "high"] = float("nan")  # corrupt a bar 55 bars back
+    assert compact_state(out, bars["timestamp"].iloc[BAR], Position(), symbol="AAPL")
+
+
+def test_unrealised_cannot_render_inf(bars: pd.DataFrame) -> None:
+    """`entry_price=1e-320` is positive and finite, so Position accepts it, but
+    the P&L division overflows and rendered `unrealised=+infbps`."""
+    now = bars["timestamp"].iloc[BAR]
+    with pytest.raises(ValueError, match="unrealised"):
+        compact_state(bars, now, Position(Side.LONG, 1e-320, now), symbol="AAPL")
+
+
+def test_the_render_is_utc_whatever_the_frames_timezone(bars: pd.DataFrame) -> None:
+    """A New York-tz frame printed `18:25` local time with a `Z` suffix, and
+    changed the cache key for the same bars."""
+    ny = bars.assign(timestamp=bars["timestamp"].dt.tz_convert("America/New_York"))
+    now = bars["timestamp"].iloc[BAR]
+    assert compact_state(ny, now, Position(), symbol="AAPL") == compact_state(
+        bars, now, Position(), symbol="AAPL"
+    )

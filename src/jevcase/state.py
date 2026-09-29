@@ -52,7 +52,15 @@ WINDOW = 20
 ATR_WINDOW = 14
 
 MIN_BARS = WINDOW + 1
-"""Enough history for every rolling feature; a log return costs one extra bar."""
+"""Enough history for every rolling feature; a log return costs one extra bar.
+
+This is also exactly the set of bars the features read (ret12 needs 13 closes,
+ATR 15 bars, the 20-bar windows 20, log-return vol 21), so it is the window
+`_validate_window` checks.
+"""
+
+BAR_FREQ = "5min"
+"""Bars are stamped at their START: the bar stamped T closes five minutes later."""
 
 CHARS_PER_TOKEN = 1.5
 """Measured, not assumed.
@@ -178,17 +186,67 @@ def _render_recent(returns: pd.Series) -> str:
 
 
 def _true_range(bars: pd.DataFrame) -> pd.Series:
-    """Wilder's true range. The first bar has no previous close, so it falls
-    back to high-low via nanmax rather than becoming NaN."""
-    prev_close = bars["close"].shift(1)
-    parts = pd.DataFrame(
-        {
-            "hl": bars["high"] - bars["low"],
-            "hc": (bars["high"] - prev_close).abs(),
-            "lc": (bars["low"] - prev_close).abs(),
-        }
+    """Wilder's true range.
+
+    The first bar has no previous close, so it is set to high-low explicitly.
+    An earlier version used `np.nanmax` for that, which also silently absorbed a
+    NaN high or low on *any* bar into a believable number. `np.maximum`
+    propagates NaN, so a bad bar stays visible.
+    """
+    high = bars["high"].to_numpy(dtype=float)
+    low = bars["low"].to_numpy(dtype=float)
+    prev_close = bars["close"].shift(1).to_numpy(dtype=float)
+    tr = np.maximum.reduce(
+        [high - low, np.abs(high - prev_close), np.abs(low - prev_close)]
     )
-    return pd.Series(np.nanmax(parts.to_numpy(), axis=1), index=bars.index)
+    if len(tr):
+        tr[0] = high[0] - low[0]
+    return pd.Series(tr, index=bars.index)
+
+
+def _validate_window(window: pd.DataFrame) -> None:
+    """Refuse any bar the features read that could render a plausible wrong number.
+
+    Checks every bar in `window`, not just the last: a corrupt interior bar once
+    rendered as a believable ATR (3.726% against a clean 0.156%) with no error.
+    Validation deliberately stops at the window — a defect far back in history
+    must not halt every later decision in a backtest.
+
+    Measured 2026-09-29 across all 143 lake symbols (29,605,315 bars): zero
+    non-finite values, zero OHLC violations, zero negative volumes, and exactly
+    two off-grid stamps (CPB, 2024-06-10 19:37:31Z). So these checks fire only on
+    genuinely bad data, never on a normal backtest.
+
+    Raises:
+        ValueError: a non-finite value, an OHLC inconsistency, a negative
+            volume, or a stamp off the 5-minute grid.
+    """
+    cols = window[["open", "high", "low", "close", "volume"]].to_numpy(dtype=float)
+    o, h, lo, c, v = cols.T
+    stamps = window["timestamp"]
+
+    bad = ~np.isfinite(cols).all(axis=1)
+    if bad.any():
+        raise ValueError(f"non-finite OHLCV in bar {stamps.iloc[int(np.argmax(bad))]}")
+
+    bad = (lo > np.minimum(o, c)) | (np.maximum(o, c) > h)
+    if bad.any():
+        i = int(np.argmax(bad))
+        raise ValueError(
+            f"inconsistent bar {stamps.iloc[i]}: open={o[i]}, high={h[i]}, "
+            f"low={lo[i]}, close={c[i]}. A bar outside its own range is bad data."
+        )
+
+    bad = v < 0
+    if bad.any():
+        raise ValueError(f"negative volume in bar {stamps.iloc[int(np.argmax(bad))]}")
+
+    off = (stamps != stamps.dt.floor(BAR_FREQ)).to_numpy()
+    if off.any():
+        raise ValueError(
+            f"bar {stamps.iloc[int(np.argmax(off))]} is off the 5-minute grid; treating a "
+            "stray print as a bar would distort every window it sits in."
+        )
 
 
 def compact_state(
@@ -213,8 +271,25 @@ def compact_state(
 
     Raises:
         InsufficientHistoryError: fewer than `MIN_BARS` bars closed before `now`.
-        ValueError: any computed feature is non-finite.
+        ValueError: `now` is off the bar grid, a bar the features read is
+            invalid, or any rendered value is non-finite.
     """
+    # Bars are stamped at their start. With `now` on the grid, `timestamp < now`
+    # is exactly "closed by now". Off the grid it is not: `now = T + 1min` admits
+    # the bar stamped T, which closes four minutes AFTER the decision.
+    if now.tzinfo is None:
+        raise ValueError(f"now={now} is naive; the decision instant must be tz-aware")
+    now = now.tz_convert("UTC")
+    if now != now.floor(BAR_FREQ):
+        raise ValueError(
+            f"now={now} is off the 5-minute bar grid, so `timestamp < now` would "
+            "admit a bar that has not closed yet."
+        )
+
+    # Render in UTC whatever the frame's zone: a New York frame once printed
+    # local time with a `Z` suffix, and changed the cache key for the same bars.
+    bars = bars.assign(timestamp=bars["timestamp"].dt.tz_convert("UTC"))
+
     if not bars["timestamp"].is_monotonic_increasing:
         raise ValueError(
             "bars must be sorted ascending by timestamp; an unsorted frame "
@@ -226,6 +301,7 @@ def compact_state(
         raise InsufficientHistoryError(
             f"{len(closed)} closed bars before {now}; need {MIN_BARS}."
         )
+    _validate_window(closed.iloc[-MIN_BARS:])
 
     close = closed["close"].astype(float)
     last = float(close.iloc[-1])
@@ -256,24 +332,13 @@ def compact_state(
     volz = 0.0 if vol_std == 0 else _finite("volz", (_last(vol) - vol_mean) / vol_std)
 
     bar = closed.iloc[-1]
-    high = _finite("high", float(bar["high"]))
-    low = _finite("low", float(bar["low"]))
-    if not low <= last <= high:
-        raise ValueError(
-            f"inconsistent last bar: low={low}, close={last}, high={high}. "
-            "A close outside its own range is bad data, and would otherwise "
-            "render a plausible-looking rangepos."
-        )
+    high, low = float(bar["high"]), float(bar["low"])
     span = high - low
     # A zero-range bar (a single print, a halt) has no position within its
     # range. 0.5 is the stated reading of "undefined, not skewed", chosen here
-    # rather than inherited from a 0/0.
+    # rather than inherited from a 0/0. `_validate_window` has already proved
+    # low <= close <= high, so the ratio is in [0, 1] without a second check.
     range_pos = 0.5 if span == 0 else (last - low) / span
-    if not 0.0 <= range_pos <= 1.0:
-        raise ValueError(
-            f"rangepos={range_pos:.3f} is outside [0, 1]: the last bar has "
-            f"high={high}, low={low}, close={last}, which cannot all be true."
-        )
 
     stamp = closed["timestamp"].iloc[-1]
     local = stamp.tz_convert(EXCHANGE_TZ)
@@ -302,7 +367,7 @@ def compact_state(
         assert position.entry_price is not None  # guaranteed by Position
         lines.append(
             f"position={position.side.value} entry={position.entry_price:.2f} "
-            f"unrealised={position.unrealised_bps(last):+.0f}bps"
+            f"unrealised={_finite('unrealised', position.unrealised_bps(last)):+.0f}bps"
         )
 
     return "\n".join(lines)

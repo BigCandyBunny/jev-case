@@ -20,14 +20,14 @@ Round 1 (adversary NO-GO on 000–002):
 - [x] The review's 12 surviving mutations are killed or shown equivalent at the output
 
 Round 2 (adversary NO-GO on 3c5788e):
-- [ ] A `now` between bar stamps is refused, with a test using an off-grid `now`
-- [ ] Every bar a feature reads is validated (finite, OHLC-consistent, volume ≥ 0), with a test
+- [x] A `now` between bar stamps is refused, with a test using an off-grid `now`
+- [x] Every bar a feature reads is validated (finite, OHLC-consistent, volume ≥ 0), with a test
       corrupting a bar earlier in the window
-- [ ] `unrealised` passes the finite guard
-- [ ] Timestamps render in UTC whatever the input frame's timezone
+- [x] `unrealised` passes the finite guard
+- [x] Timestamps render in UTC whatever the input frame's timezone
 
 Carried from 001:
-- [ ] `scripts/export_snapshot.py` has a testable seam and a test
+- [x] `scripts/export_snapshot.py` has a testable seam and a test
 
 Adoption:
 - [x] `CLAUDE.md` imports the house rules; `.claude/guard.toml` enables tdd, spec, review, ci
@@ -74,6 +74,25 @@ mutants to die.
 - 2026-09-29: Adopted the house rules. None were wired into jev-case until now: no CLAUDE.md,
   no guard.toml, so the Makefile's "pre-push hook" comment described a hook that did not exist,
   and 0 of 6 commits carried the `Reported-by` trailer.
+- 2026-09-29: Before making whole-window validation strict, scanned the entire lake — 143
+  symbols, 29,605,315 bars: zero non-finite values, zero OHLC violations, zero negative volumes,
+  zero bars outside 04:00–20:00 New York. So the checks fire only on genuinely bad data.
+- 2026-09-29: The same scan found exactly **two off-grid stamps**: CPB, `2024-06-10 19:37:31Z`.
+  A lake defect, and trade-flow owns the lake (`house/data.md`) — reported, not worked around.
+  The window check refuses an off-grid bar, so a backtest crossing it raises.
+- 2026-09-29: No outlier bound on bar range. The review's example (high = 1.5 × close) is
+  structurally valid, and a real 5-minute bar reached a **59.5%** range (MFA, 2020-03-24); 50
+  symbols have bars over 10%. A bound tight enough to catch the example refuses real March 2020
+  data. Validation is structural by decision, pinned by
+  `test_a_structurally_valid_spike_is_not_refused`.
+- 2026-09-29: Validation covers exactly the `MIN_BARS` window the features read, not all
+  history — a defect far back must not halt every later decision. Both directions are
+  mutation-tested: last-bar-only and all-history are each killed.
+- 2026-09-29: Swapping `np.nanmax` for `np.fmax` survived mutation, because validation now
+  refuses NaN before true range sees it. The docstring's NaN-propagation promise was untested;
+  a direct unit test now holds it. Round-2 mutation result: **28 mutations, 0 unexpected**.
+- 2026-09-29: `export_snapshot.py` logic moved to `jevcase.snapshot` with seven tests, written
+  red against a stub. The real AAPL August export is unchanged: 1,638 bars, same span.
 
 ## Open design questions (for Leif, before 004)
 
