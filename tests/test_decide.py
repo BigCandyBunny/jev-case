@@ -1,4 +1,4 @@
-"""The Jev client: one call, four typed answers, validated or refused.
+"""The Jev client: one call, typed answers to every question, validated or refused.
 
 Offline tests run the real SDK against recorded live responses
 (tests/fixtures/jev_response_*.json, from scripts/record_jev_fixtures.py). Each
@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Any
 
 import httpx2
+import hypothesis.strategies as st
 import pytest
+from hypothesis import example, given, settings
 from typesafe_sdk import RetryPolicy, Score, TypeSafeClient, TypeSafeError
 
 from jevcase.bars import load_bars
@@ -152,6 +154,27 @@ def test_up_is_defined_for_every_state() -> None:
     assert "strictly higher" in criteria and "equal to or lower" in criteria
 
 
+def test_the_big_move_wording_states_the_outcomes_threshold() -> None:
+    """The threshold Jev is told must be the one `big_move_outcome` scores. The
+    wording is built from BIG_MOVE_K, and this holds it there."""
+    from jevcase.outcomes import BIG_MOVE_K
+
+    asked = _asked("big_move")
+    assert f"more than {BIG_MOVE_K:g} times rvol20" in asked
+    assert "15 minutes" in asked and "up or down" in asked
+    criteria = QUESTIONS["big_move"].model_dump(mode="json")["criteria"]
+    assert f"{BIG_MOVE_K:g} times rvol20" in criteria["true"]
+    assert f"{BIG_MOVE_K:g} times rvol20 or less" in criteria["false"]
+
+
+def test_up_and_big_move_compare_the_same_two_closes() -> None:
+    """Both outcomes compare the close 15 minutes on with the newest close;
+    both questions must say so in the same words."""
+    anchor = "the close of the bar ending 15 minutes after the decision"
+    for name in ("up", "big_move"):
+        assert anchor in _asked(name).replace("Compare the close", "the close"), name
+
+
 def test_every_question_carries_the_state_guide() -> None:
     """Jev answers in parallel, so no question can lean on another's guide."""
     for name in QUESTIONS:
@@ -201,6 +224,7 @@ def test_a_recorded_response_becomes_a_decision() -> None:
     assert d.direction.choice == a["direction"]["choice"]
     assert dict(d.direction.probabilities) == a["direction"]["probabilities"]
     assert d.up == a["up"]["noul"]
+    assert d.big_move == a["big_move"]["noul"]
     assert d.model == raw["model"] == "jev-1.13.0"
     assert d.input_tokens == raw["usage"]["input_tokens"]
     assert d.cached is False
@@ -220,7 +244,7 @@ def test_the_score_stays_continuous_against_its_zero_indexed_legend() -> None:
     )
 
 
-def test_all_four_questions_go_in_one_call_with_the_rendered_state() -> None:
+def test_all_five_questions_go_in_one_call_with_the_rendered_state() -> None:
     server = Server()
     features = features_at(60)
     JevModel(server.client()).decide(features)
@@ -232,6 +256,7 @@ def test_all_four_questions_go_in_one_call_with_the_rendered_state() -> None:
         "regime": "choice",
         "direction": "choice",
         "up": "noul",
+        "big_move": "noul",
         "vol_stress": "score",
     }
 
@@ -239,6 +264,17 @@ def test_all_four_questions_go_in_one_call_with_the_rendered_state() -> None:
 # --------------------------------------------------------------------------- #
 # A response is a Decision or an error — never partially one
 # --------------------------------------------------------------------------- #
+
+
+def test_a_missing_big_move_answer_is_refused() -> None:
+    with pytest.raises(MalformedResponseError, match="big_move"):
+        decide_with(big_move=None)
+
+
+@pytest.mark.parametrize("noul", [-0.01, 1.01])
+def test_a_big_move_outside_zero_one_is_refused(noul: float) -> None:
+    with pytest.raises(MalformedResponseError, match="big_move"):
+        decide_with(big_move={"type": "noul", "noul": noul})
 
 
 def test_a_missing_answer_is_refused() -> None:
@@ -365,6 +401,26 @@ def test_nothing_above_one_is_tolerated() -> None:
     assert above > 1.0
     with pytest.raises(MalformedResponseError, match="up"):
         decide_with(up={"type": "noul", "noul": above})
+
+
+def test_a_float_residue_on_the_sum_boundary_is_tolerated() -> None:
+    """A constructed input that pins the snap's contract. The residue seen live
+    puts a total at 1 plus or minus one ulp, far from the boundary. But if a
+    value carries float noise within 1e-9 of 2 dp, it is read as that 2 dp
+    value, so a total exactly on the boundary stays exactly on it."""
+    from jevcase.decide import _sums_to_one
+
+    _sums_to_one("x", {"a": 0.26, "b": 0.26, "c": 0.25, "d": 0.25000000000000006})
+
+
+def test_a_value_just_outside_the_snap_radius_is_not_snapped() -> None:
+    """Pins the radius. 2e-9 past a 2 dp value is not float noise at 1e-9, so
+    the total stays past the boundary and is refused. A snap widened to 0.004
+    passed the whole suite until this test."""
+    from jevcase.decide import _sums_to_one
+
+    with pytest.raises(MalformedResponseError, match="sum"):
+        _sums_to_one("x", {"a": 0.26, "b": 0.26, "c": 0.25, "d": 0.250000002})
 
 
 def test_rounding_in_the_probabilities_is_tolerated() -> None:
@@ -739,6 +795,20 @@ def test_the_heuristic_vol_levels_sit_on_their_thresholds(
     assert d.vol_stress.score == level
 
 
+def test_the_heuristic_big_move_follows_what_the_signal_check_found() -> None:
+    """Big moves were likelier in the last hour and on high volume z (spec 006
+    signal check). The heuristic leans the same way; it is not fitted."""
+    base = features_at(60)
+    quiet = dataclasses.replace(base, volz=-1.0, session_min=150)
+    loud = dataclasses.replace(base, volz=3.0, session_min=150)
+    late = dataclasses.replace(base, volz=-1.0, session_min=360)
+    h = HeuristicModel()
+    assert h.decide(loud).big_move > h.decide(quiet).big_move
+    assert h.decide(late).big_move > h.decide(quiet).big_move
+    for f in (quiet, loud, late):
+        assert 0.0 < h.decide(f).big_move < 1.0
+
+
 def test_the_heuristic_answers_every_real_state_validly() -> None:
     """Every decision over the fixture passes the same checks a Jev answer does."""
     bars = load_bars(BARS)
@@ -746,6 +816,7 @@ def test_the_heuristic_answers_every_real_state_validly() -> None:
         d = HeuristicModel().decide(features_at(i))
         assert isinstance(d, Decision)
         assert 0.3 <= d.up <= 0.7 and not math.isnan(d.up)
+        assert 0.0 < d.big_move < 1.0
 
 
 # --------------------------------------------------------------------------- #
@@ -756,7 +827,7 @@ def test_the_heuristic_answers_every_real_state_validly() -> None:
 @pytest.mark.live
 def test_live_jev_answers_within_the_contract() -> None:
     """One real call. It proves the live API still answers inside every check
-    `Decision` enforces: all four answers, choices at the argmax, scores on
+    `Decision` enforces: every answer present, choices at the argmax, scores on
     their distributions, legends equal to the asked criteria. It does not
     compare against the fixtures: Jev is not deterministic. Run with `make live`.
     """
@@ -773,3 +844,37 @@ def test_live_jev_answers_within_the_contract() -> None:
     assert d.model.startswith("jev-")
     assert d.input_tokens is not None and d.input_tokens > 0
     assert list(d.vol_stress.legend) == VOL_CRITERIA
+
+
+# --------------------------------------------------------------------------- #
+# Exact decimal checks (Hypothesis)
+# --------------------------------------------------------------------------- #
+
+
+@settings(max_examples=400, deadline=None)
+@given(cents=st.lists(st.integers(min_value=0, max_value=100), min_size=3, max_size=5))
+# The boundaries, stated explicitly: a random draw almost never lands exactly on
+# one, and exactly on the boundary is where float accumulation decides wrongly
+# (in float, 0.26 + 0.26 + 0.25 + 0.25 - 1 is 0.020000000000000018, past 0.02).
+@example(cents=[26, 26, 25, 25])  # four options summing to 1.02: exactly on it
+@example(cents=[24, 25, 25, 24])  # four options summing to 0.98: exactly on it
+@example(cents=[26, 26, 26, 25])  # 1.03: just past it
+@example(cents=[34, 34, 33])  # three options, 1.01: inside
+@example(cents=[34, 34, 34])  # 1.02: past 0.015
+@example(cents=[21, 21, 21, 20, 20])  # five options, 1.03: past 0.025
+@example(cents=[21, 21, 20, 20, 20])  # 1.02: inside
+def test_the_sum_rule_is_exact_on_two_decimal_values(cents: list[int]) -> None:
+    """Values at 2 dp, as the API sends them: accepted exactly when the total is
+    within 0.005 per option of 1, with no float slack at the boundary."""
+    from decimal import Decimal
+
+    from jevcase.decide import _sums_to_one
+
+    probs = {f"o{i}": c / 100 for i, c in enumerate(cents)}
+    exact_gap = abs(sum(Decimal(c) / 100 for c in cents) - 1)
+    allowed = Decimal("0.005") * len(cents)
+    if exact_gap <= allowed:
+        _sums_to_one("x", probs)
+    else:
+        with pytest.raises(MalformedResponseError, match="sum"):
+            _sums_to_one("x", probs)

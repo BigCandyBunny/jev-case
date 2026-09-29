@@ -35,6 +35,7 @@ import tempfile
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -70,7 +71,8 @@ class CacheCorruptError(ValueError):
 
 
 FLOAT_EPS = 1e-9
-"""Float residue tolerated just below zero, and only there.
+"""Float residue tolerated: just below zero in a range check, and as the snap
+radius in `_exact`, where a value this close to 2 dp is read as that 2 dp value.
 
 One minus other probabilities, done in floating point, can land at about -1e-16
 where zero was meant. It cannot exceed 1, so nothing above 1 is tolerated. The
@@ -96,10 +98,11 @@ def _unit(name: str, value: object) -> float:
 
 def _sums_to_one(name: str, probabilities: Mapping[Any, float]) -> None:
     # Each value can be rounded to 2 dp independently, so each is off by at most
-    # ROUNDING.
-    tolerance = ROUNDING * len(probabilities) + 1e-9
-    total = sum(probabilities.values())
-    if abs(total - 1.0) > tolerance:
+    # ROUNDING. Done in exact decimal arithmetic: a total exactly on the
+    # tolerance (four options summing to 1.02) is accepted without float slack.
+    tolerance = ROUNDING_EXACT * len(probabilities)
+    total = sum((_exact(p) for p in probabilities.values()), Decimal(0))
+    if abs(total - 1) > tolerance:
         raise MalformedResponseError(
             f"{name} probabilities sum to {total:.4f}, beyond rounding of 1"
         )
@@ -107,6 +110,26 @@ def _sums_to_one(name: str, probabilities: Mapping[Any, float]) -> None:
 
 ROUNDING = 0.005
 """Half of one 2 dp step: the most rounding can move any single reported value."""
+
+ROUNDING_EXACT = Decimal("0.005")
+"""ROUNDING as an exact decimal, for the checks done in decimal arithmetic."""
+
+
+TWO_DP = Decimal("0.01")
+
+
+def _exact(value: float) -> Decimal:
+    """The 2 dp decimal the API meant, as an exact Decimal.
+
+    JSON floats arrive as Python floats, and repr() gives the shortest decimal
+    that round-trips. The API reports 2 dp values, but sometimes with its own
+    float residue, e.g. 0.6799999999999999, which is 1 - 0.28 - 0.04 in floating
+    point. A value within FLOAT_EPS of a 2 dp value is snapped to it. The residue
+    is allowed where it arises, per value, so a total's tolerance stays exact.
+    """
+    d = Decimal(repr(float(value)))
+    snapped = d.quantize(TWO_DP)
+    return snapped if abs(d - snapped) <= Decimal(repr(FLOAT_EPS)) else d
 
 
 @dataclass(frozen=True)
@@ -145,6 +168,7 @@ class Decision:
     regime: ChoiceResult
     direction: ChoiceResult
     up: float
+    big_move: float
     vol_stress: ScoreResult
     model: str
     input_tokens: int | None
@@ -155,6 +179,7 @@ class Decision:
         for name in sorted(CHOICE_OPTIONS):
             _check_choice(name, getattr(self, name))
         _unit("up", self.up)
+        _unit("big_move", self.big_move)
         _check_score("vol_stress", self.vol_stress)
 
 
@@ -200,9 +225,9 @@ def _check_score(name: str, r: ScoreResult) -> None:
     _sums_to_one(name, dict(enumerate(r.probabilities)))
     # Level i's probability can be off by ROUNDING, moving the mean by i times
     # that; the score itself is rounded too.
-    mean = sum(i * p for i, p in enumerate(r.probabilities))
-    tolerance = ROUNDING * sum(range(levels)) + ROUNDING + 1e-9
-    if abs(r.score - mean) > tolerance:
+    mean = sum((i * _exact(p) for i, p in enumerate(r.probabilities)), Decimal(0))
+    tolerance = ROUNDING_EXACT * sum(range(levels)) + ROUNDING_EXACT
+    if abs(_exact(r.score) - mean) > tolerance:
         raise MalformedResponseError(
             f"{name} score {r.score} is not the probability-weighted mean of its "
             f"levels ({mean:.3f}, tolerance {tolerance:.3f})"
@@ -250,6 +275,7 @@ def parse_response(
     regime: ChoiceAnswer = _answer(response, "regime", ChoiceAnswer)
     direction: ChoiceAnswer = _answer(response, "direction", ChoiceAnswer)
     noul: NoulAnswer = _answer(response, "up", NoulAnswer)
+    big: NoulAnswer = _answer(response, "big_move", NoulAnswer)
     score: ScoreAnswer = _answer(response, "vol_stress", ScoreAnswer)
 
     levels = sorted(score.legend)
@@ -276,6 +302,7 @@ def parse_response(
             direction.choice, dict(direction.probabilities), direction.confidence
         ),
         up=noul.noul,
+        big_move=big.noul,
         vol_stress=ScoreResult(
             score=score.score,
             probabilities=tuple(score.probabilities[i] for i in levels),
@@ -361,7 +388,7 @@ class ResponseCache:
 
 
 class JevModel:
-    """Asks Jev all four questions about a state in one `system_one` call."""
+    """Asks Jev every question about a state in one `system_one` call."""
 
     def __init__(
         self,
@@ -420,7 +447,9 @@ def _one_hot(options: frozenset[str], pick: str) -> dict[str, float]:
 class HeuristicModel:
     """A deterministic momentum baseline and offline stand-in. Not a strategy.
 
-    Only `up` is meant for the calibration comparison. It reads the last three
+    `up` and `big_move` are meant for the calibration comparison; `big_move`
+    leans the way the spec 006 signal check found (more likely in the last hour
+    and on high volume z), unfitted. It reads the last three
     bars' move in volatility units and assumes some persistence,
     `0.5 + 0.2 * tanh(z3)`: a strong rise predicts a higher close, a strong fall
     a lower one, and no move predicts nothing. The Choice answers are one-hot and
@@ -429,6 +458,9 @@ class HeuristicModel:
 
     VOL_LEVELS_BPS = (5.0, 10.0, 20.0, 40.0)
     """rvol20 thresholds, in basis points, for vol_stress levels 1 to 4."""
+
+    LAST_HOUR_MIN = 330
+    """session_min from which a decision is in the last hour of the session."""
 
     def decide(self, features: StateFeatures) -> Decision:
         """Author: Leif Naess"""
@@ -451,6 +483,9 @@ class HeuristicModel:
                 direction, _one_hot(CHOICE_OPTIONS["direction"], direction), 1.0
             ),
             up=0.5 + 0.2 * math.tanh(z3),
+            big_move=0.30
+            + 0.08 * math.tanh(f.volz / 2)
+            + (0.08 if f.session_min >= self.LAST_HOUR_MIN else 0.0),
             vol_stress=ScoreResult(
                 score=float(level),
                 probabilities=tuple(
