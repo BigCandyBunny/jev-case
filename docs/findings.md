@@ -23,6 +23,21 @@ command that made it is at the end.
   That check covers Brier and skill only. Which bars land in the outer bins does move: the
   top bin's observed rate was 0.442, 0.289 and 0.341 across the draws (n = 38 to 44), so the
   rank above rests on the year's one draw, where its intervals do separate.
+- **What this means for use.** Do not use Jev, as asked here, to forecast AAPL over the next
+  15 minutes. `up` offers nothing, and the signal check (spec 006) found no directional
+  signal at this horizon. `big_move` does worse than a constant. Recalibrating it would not
+  rescue it: mapped onto its bins' observed rates, it would state 0.308 on 94.7% of bars,
+  with a Brier skill of +0.003, and that is measured in-sample. This verdict holds for this
+  setup and does not reach further:
+  - **The horizon is 15 minutes.** Every question asks about the close 15 minutes after the
+    decision; a 5-minute horizon was not tested.
+  - **One symbol, one wording, one model version**: AAPL, the fixed `big_move` wording, and
+    jev-1.13.0. A thin name, another wording or a later model may behave differently; none
+    was tested.
+  - **`direction` was not scored.** The long, short or flat answer drove the backtest's
+    entries, but its calibration was never measured.
+  - **The equity curves settle nothing.** The policy is untuned, and Jev made 27 round trips
+    (54 fills) in the year.
 
 ## The figures
 
@@ -108,7 +123,8 @@ so no `other_arm` pairing drop occurred.
   worthless. Whether another wording calibrates better is a separate test, to be
   specified before it is run.
 - **Not a strategy.** The policy is stated and untuned. The heuristic's −45.52 over 1,922
-  fills is 1 bp costs against a signal that has no edge in direction; Jev made 54.
+  fills is 1 bp costs against a signal that has no edge in direction; Jev made 54 fills,
+  27 round trips.
 - **The heuristic's `big_move` is in-sample.** It is `0.30 + 0.08 tanh(volz/2)`, plus 0.08
   in the last hour. The 0.30 and both leanings come from the spec 006 signal check, which
   measured AAPL from 2025-01-01 to 2026-09-02, a window that contains this year. Nothing was
