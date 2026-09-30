@@ -12,7 +12,7 @@ build/
 # too large and too account-specific to commit. tests/fixtures/ is committed and is
 # deliberately NOT covered by these rules.
 data/snapshot/
-data/cache/
+data/cache*/
 
 # Generated reports
 docs/reports/*.html

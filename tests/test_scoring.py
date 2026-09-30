@@ -182,3 +182,18 @@ def test_a_pair_is_scored_on_the_decisions_both_arms_made() -> None:
 def test_a_pair_over_different_bars_is_refused() -> None:
     with pytest.raises(ValueError, match="same bars"):
         score_pair(result([row(24)]), result([row(25)]), FRAME)
+
+
+def test_a_trimmed_arm_keeps_each_probability_with_its_own_bar() -> None:
+    """The sprint 008 review's gap: the heuristic arm is trimmed from the middle
+    (Jev failed on bar 25), and each surviving `p` must stay with its own bar.
+    Distinct values per bar, so taking the first n would show."""
+    jev = result([row(24), row(25, refusal="TypeSafeRateLimitError"), row(26), row(27)])
+    heur = result([row(i, up=i / 100, big_move=1 - i / 100) for i in (24, 25, 26, 27)])
+    _, b = score_pair(jev, heur, FRAME)
+    assert b.up.stamps == (at(24), at(26), at(27))
+    assert b.up.ps == (0.24, 0.26, 0.27)
+    assert b.big_move.ps == (0.76, 0.74, 0.73)
+    assert b.up.ys == tuple(up_outcome(FRAME, at(i)) for i in (24, 26, 27))
+    # up's outcomes on 24..27 happen to read the same trimmed or not; big_move's do not
+    assert b.big_move.ys == tuple(big_move_outcome(FRAME, at(i)) for i in (24, 26, 27))

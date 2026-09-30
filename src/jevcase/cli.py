@@ -4,7 +4,8 @@
         --symbol AAPL [--start 2026-08-03] [--end 2026-08-04] [--limit 78]
 
 The Jev arm goes through the response cache in `data/cache/`, so a re-run of
-the same window costs nothing and returns the same draw. `--limit N` caps the
+the same window costs nothing and returns the same draw. `--cache-dir` points
+a second draw at its own cache, leaving the first untouched. `--limit N` caps the
 run at N bars from `--start`, which bounds the bill. Bars before `--start` are
 history only. The page goes to `docs/reports/`, and its absolute path is
 printed.
@@ -138,6 +139,9 @@ def report(
         int | None, typer.Option(help="at most this many bars from start")
     ] = None,
     out_dir: Annotated[Path, typer.Option()] = REPO / "docs" / "reports",
+    cache_dir: Annotated[
+        Path, typer.Option(help="a second draw of a window needs its own cache")
+    ] = REPO / "data" / "cache",
 ) -> None:
     """Jev beside the heuristic on one symbol and period, as one HTML page."""
     from typesafe_sdk import TypeSafeClient
@@ -153,7 +157,7 @@ def report(
             symbol=symbol,
             start=window[0],
             end=window[1],
-            jev=JevModel(client, cache=ResponseCache(REPO / "data" / "cache")),
+            jev=JevModel(client, cache=ResponseCache(cache_dir)),
             heuristic=HeuristicModel(),
             snapshot=snapshot.name,
             command="jev-case " + shlex.join(sys.argv[1:]),
