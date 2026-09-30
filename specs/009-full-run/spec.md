@@ -1,6 +1,6 @@
 # Sprint 009 — Full Run
 
-Status: active   Updated: 2026-09-29
+Status: done   Updated: 2026-09-30
 
 ## Outcome
 
@@ -28,9 +28,13 @@ trade-flow would touch, and `v0.1.0` marks the release.
 - [x] `docs/integration.md`: one page on what folding this into trade-flow would touch
 - [x] README: status, how to reproduce the run, and a link to the findings
 - [x] The provenance table is filled in
-- [ ] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/`,
+- [x] Adversary returns GO on the final diff, run after the last edit to `src/`, `scripts/`,
       `tests/` or `docs/findings.md`
-- [ ] After merge, and with Leif's go-ahead, `v0.1.0` is tagged on main
+
+## Deferred
+
+- [ ] After merge, and with Leif's go-ahead, `v0.1.0` is tagged on main — a tag goes on
+      main after the merge, which this branch cannot contain; done on Leif's go-ahead
 
 ## Scope / non-goals
 
@@ -136,3 +140,7 @@ or a command; the mutation harness covers the new option; adversary GO.
   bars read the same trimmed or not, so misaligned `ys` survived; it is killed now. Added,
   on the review's suggestion: a constant 0.386, which uses no data, scores about 0.219, so
   Jev's verdict does not depend on the in-sample base rate either.
+- 2026-09-30: Review round 2: GO on d30a97c, and on 39d36a0 after one sentence was narrowed at
+  its suggestion (the 1.5 × rvol20 threshold also came from data containing this year; it
+  defines the event for both arms alike). The tag is deferred: it goes on main after merge.
+- 2026-09-30: Sprint closed.
