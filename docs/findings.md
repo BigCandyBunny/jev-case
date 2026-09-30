@@ -132,6 +132,52 @@ so no `other_arm` pairing drop occurred.
   that a simple formula forecasts better out of sample. Jev's verdict does not rest on the
   heuristic: −0.245 is measured against the base rate alone.
 
+## Next steps
+
+A reading, not a finding. TypeSafe describes Jev as a System One model: it takes an
+unstructured text state and returns typed answers (reported, from its documentation). This
+run gave it a state made mostly of numbers derived from bars, and asked for a statistical
+estimate that needs those numbers. Jev did worse than a constant 0.386, which uses no data at
+all. At least three explanations fit: Jev does not read the numbers in its state; it reads
+them but does not turn them into a probability; or it falls back to an answer near 0.5 on
+yes/no questions it cannot resolve (0.54 on nearly every bar for `big_move`, against a rate
+of 0.309). A fourth, that this wording of the question failed, is not ruled out either. The data
+so far cannot tell them apart. The steps below are ordered so that the cheapest useful one
+comes first.
+
+1. **Score `direction`.** Every cached response carries a `direction` answer, so this needs
+   no new calls. It does need an outcome definition, which does not exist yet: the question
+   asks which holding has the better expected return "after a small trading cost", and that
+   cost and the flat band have to be fixed before scoring, or they could be tuned to the
+   result. It closes a gap the verdict names, and says whether Jev's own directional call
+   carries anything `up` does not.
+2. **Check whether Jev reads the numbers in its state.** Ask questions whose answer the state
+   itself fixes, such as "is rvol20 above 15 bps?" or "is vwapdev20 positive?", on a few
+   hundred bars (about $0.03 at the current 2,454 tokens a call and the reported $0.042/M;
+   a new question set changes the call size). The pass criterion is set before the run, for
+   example a stated probability on the correct side of 0.5 on at least 95% of bars. A fail
+   says Jev does not read these fields, and bar-based work that relies on them would mostly
+   measure that. A pass says reading is not the fault; the fault is then the question or
+   Jev's estimation. A rewording test, specified before it is run, can show whether the
+   question was at fault.
+3. **Move Jev to text, where it plausibly has an edge.** Headlines, earnings releases and
+   call transcripts carry information that bars show only after the fact. Questions such as
+   "is this news material for the stock?" or "does it raise the chance of a big move
+   today?" can be scored exactly as here: outcomes defined as code, paired scoring, the
+   reliability report. Whether trade-flow holds such text is not yet checked, and decides
+   whether this step can be planned.
+4. **Use Jev as a filter, not a forecaster.** Let it label sessions ("news day", "abnormal
+   open") and let an existing trade-flow model trade only inside or outside those labels.
+   That tests whether the judgement improves a strategy, which is how trade-flow's gate
+   judges models (deflated Sharpe and PBO). Inside and outside are two variants, which the
+   gate's deflation must count as trials. Whether any trade-flow model passes the gate today,
+   to serve as the baseline, is not checked.
+5. **Breadth last.** TRMD, a 5-minute horizon and later model versions add little until
+   step 2 has said whether Jev reads a numeric state at all.
+
+Steps 1 and 2 cost almost nothing and fit one small sprint. Step 2 decides whether
+bar-based work goes on; step 1 closes the verdict's open gap.
+
 ## Reproduce
 
 ```bash
